@@ -1,4 +1,4 @@
-import xarray, re, os, glob, subprocess
+import xarray, re, os, glob, subprocess, io
 import matplotlib.pyplot as plt
 from numpy import exp
 from numpy import log as ln
@@ -15,9 +15,9 @@ class GS2py:
         """
         High level object for complete automation
         gs2_path : path
-            location of GS2 on your device
+            location of GS2 on your device,
         processors : int
-            Number of processors to run GS2 on
+            Number of processors to run GS2 on.
         """
         self.gs2_path = gs2_path
         self.processors = processors
@@ -32,8 +32,8 @@ class GS2py:
         """
         Creates a blank data set for data storage and manipulation
         mode : string
-            "single" : data from a single GS2 run
-            "scan" : data from a series of GS2 runs with a varying parameter
+            "single" : data from a single GS2 run.
+            "scan" : data from a series of GS2 runs with a varying parameter.
         title : string
             Used to identify the data
         """
@@ -52,49 +52,50 @@ class single:
         """
         Object for single run automation and data processing
         title : string
-            Optional parmaeter to help identify the data
+            Optional parmaeter to help identify the data.
         input_file : str
-            Input file name without the file extension. Not needed when part of a scan
+            Input file name without the file extension. Not needed when part of a scan.
         input_path : path
-            Location of the folder containing the input file. Not needed when part of a scan
+            Location of the folder containing the input file, which will become the location outputs are saved to and loaded from.
         input_data : file
-            The input data. Used instead of input_path as part of a scan.
+            The input data. Used to generate a new input file as part of a scan.
         """
-        if title != None:
-            self.title = title
-        if input_file != None:
-            self.input_file = input_file
-        if input_path != None:
-            self.input_path = input_path
-        if input_data != None:
-            self.input_data = input_data
+
+        self.title = None
+        self.input_file = None
+        self.input_path = None
+        self.input_data = None
+
+        self.title = title
+        self.input_file = input_file
+        self.input_path = input_path
+        self.input_data = input_data
         
         self.data = None
         self.params = None
 
+        self.freqs = None           # Mode frequencies
+        self.growth_rates = None    # Mode growth rates
+
     def run(
             self,
             gs2_path,
-            processors,
-            input_path = None
+            processors=1,
             ):
         """
         Carries out gs2 run
         gs2_path : path
-            location of GS2 on your device
+            location of GS2 on your device.
         processors : int
-            Number of processors to run GS2 on
-        input_path : path
-            Location of input file and its name (no file extension). Only needed if part of a scan
+            Number of processors to run GS2 on.
         """
-        if input_path == None:
-            input_path = self.input_path
+        
         if processors == None:
             processors = self.processors
-        
-        subprocess.run(f"mpirun -np {processors} "f"{gs2_path} {input_path}.in", shell=True)   # Runs GS2
+        print(f"{self.input_path}{self.input_file}")
+        subprocess.run(f"mpirun -np {processors} "f"{gs2_path} {self.input_path}{self.input_file}.in", shell=True)   # Runs GS2
 
-        self.load(input_path)
+        self.load(f"{self.input_path}{self.input_file}")
 
     def load(
             self,
@@ -103,24 +104,18 @@ class single:
         """
         Loads run data
         output_path : path
-            Location of output file and its name (no file extension). Only needed if part of a scan
+            Location of output file and its name (no file extension). Only needed if part of a scan.
         """
         self.data = xarray.open_dataset(f"{output_path}.out.nc")
 
     def DMD(
             self,
-            input_data,
-            t,
             method,
-            svd_rank=4,
+            svd_rank=0,
             oversampling=5
     ):
         """
         Performs dynamic mode decomposition on the GS2 output
-        input_data : array
-            Data to have DMD applied to it
-        t : array
-            array of time values
         method : string
             DMD method
         svd_rank : int
@@ -128,7 +123,10 @@ class single:
         oversampling : int
             oversamling value
         """
-        shape = input_data.shape         
+        input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values
+        input_data = input_data[:-1,0,0,:]
+        t = self.data.t[:-1]
+        shape = input_data.shape     
         input_data = input_data.reshape(shape[0], -1).T   # Formats the data so that DMD can be applied
 
         # Sets up the specified DMD method
@@ -149,11 +147,13 @@ class single:
             growths.append(growth)
         print(f"Frequencies: {freqs}")
         print(f"Growth rates: {growths}")
+        self.freqs = freqs
+        self.growth_rates = growths
     
     def change_input(
             self,
             params
-                     ):
+            ):
         """
         Creates a new input file with modified input parameters
         params : array
@@ -165,31 +165,147 @@ class single:
         for param in self.params:
             new_name = str(new_name) + "_" + str(param[0]) + str(param[1])
 
-        with open(f"{self.input_path}{self.input_file}.in", "r") as file:
-            with open(self.input_path + new_name + ".in", "w") as newfile:
-                file.seek(0)    
-                for line in file:
-                    for param in self.params:
-                        match = re.search(f"{param[0]} = ", line)
-                        if match:
-                            newline = f"  {param[0]} = {param[1]}\n"
-                            newfile.write(line.replace(line, newline))
-                        else:
-                            newfile.write(line)
 
+        def change_values(self,
+                          file,
+                          newfile
+                          ):
+            """
+            Local function which handles the changeing of parameters
+            """
+            file.seek(0)    
+            for line in file:
+                for param in self.params:
+                    match = re.search(f"{param[0]} = ", line)
+                    if match:
+                        newline = f"  {param[0]} = {param[1]}\n"
+                        newfile.write(line.replace(line, newline))
+                    else:
+                        newfile.write(line)
+
+        
+
+        with open(self.input_path + new_name + ".in", "w") as newfile:
+            if self.input_data == None:     # opens existing input file to make new input file
+                with open(f"{self.input_path}{self.input_file}.in", "r") as file:
+                    change_values(self, file, newfile)
+            else:                           # uses existing file data to make new input file
+                change_values(self, self.input_data, newfile)
+
+        self.input_file = new_name
+        self.input_data = newfile
+                
+
+class scan:
+
+    def __init__(
+            self,
+            title = None,
+            input_file = None,
+            input_path = None,
+            input_data = None
+            ):
+        """
+        Object for single run automation and data processing
+        title : string
+            Optional parmaeter to help identify the data.
+        input_file : str
+            Input file name without the file extension. Not needed if input file is given.
+        input_path : path
+            Location of the folder containing the input file. Not needed if input file is given.
+        input_data : file
+            The input data. Not needed if input path and file are given.
+        """
+
+        self.title = None
+        self.input_file = None
+        self.input_path = None
+        self.input_data = None
+
+        self.title = title
+        if input_file != None and input_path != None:
+            self.input_file = input_file
+            self.input_path = input_path
+        self.input_data = input_data
+        
+        self.data = []
+
+    def run(
+            self,
+            gs2_path,
+            parameter_name,
+            parameter_values,
+            processors = 1
+            ):
+        """
+        Carries out gs2 run
+        gs2_path : path
+            location of GS2 on your device.
+        parameter_name : str
+            Name of parameter being changed.
+        parameter_values : list
+            Paramter values.
+        processors : int
+            Number of processors to run GS2 on.
+        """
+
+        if self.input_data == None:
+            with open(self.input_path + self.input_file + ".in", "r") as newfile:
+                self.input_data = io.StringIO(newfile.read())
+        for i, value in enumerate(parameter_values):
+            self.data.append(single(input_data=self.input_data, input_path=self.input_path))
+            #print(self.data[i].input_path)
+            self.data[i].change_input(params=[[parameter_name, parameter_values[i]]])
+            self.data[i].run(gs2_path=gs2_path, processors=processors)
+
+        
+        
 
 if True:
     gs2_path = "~/gs2/bin/gs2"
     input_path = "Test/"
     input_file = "cyclone_base_case"
-    
-    obj = single(input_path=input_path, input_file=input_file)
-    if True:
-        obj.change_input([["beta", 0.04]])
-    if False:
-        obj.run(gs2_path, 6, input_path)
-    if False:
-        phi = (obj.data.phi_t.isel(ri=0) + 1j*obj.data.phi_t.isel(ri=1)).values
-        t = obj.data.t
 
-        obj.DMD(phi, t, "exact")
+    if True:
+        data = scan(input_file=input_file, input_path=input_path)
+        data.run(gs2_path=gs2_path, parameter_name="beta", parameter_values=[0.02, 0.03, 0.04])
+
+
+
+    if False:
+        obj = single(input_path=input_path, input_file=input_file)
+        if False:
+            obj.change_input([["beta", 0.05]])
+        if False:
+            obj.run(gs2_path, 6)
+        if True:
+            obj.load(f"{obj.input_path}{obj.input_file}")
+        if True:
+            #phi = (obj.data.phi_t.isel(ri=0) + 1j*obj.data.phi_t.isel(ri=1)).values
+            #t = obj.data.t
+
+            obj.DMD("exact")
+    
+    if False:
+        obj1 = single(input_path=input_path, input_file=input_file)
+        obj1.change_input([["nwrite", 1]])
+
+        #obj1.run(gs2_path, 6)
+        obj1.load(f"{obj1.input_path}{obj1.input_file}")
+        obj1.DMD("exact")
+
+        print("---")
+        obj2 = single(input_path=input_path, input_file=input_file)
+        obj2.change_input([["nwrite", 5]])
+
+        #obj2.run(gs2_path, 6)
+        obj2.load(f"{obj2.input_path}{obj2.input_file}")
+        obj2.DMD("exact")
+
+        print("---")
+        obj3 = single(input_path=input_path, input_file=input_file)
+        obj3.change_input([["nwrite", 10]])
+
+        #obj3.run(gs2_path, 6)
+        obj3.load(f"{obj3.input_path}{obj3.input_file}")
+        obj3.DMD("exact")
