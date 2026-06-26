@@ -95,18 +95,15 @@ class single:
         print(f"{self.input_path}{self.input_file}")
         subprocess.run(f"mpirun -np {processors} "f"{gs2_path} {self.input_path}{self.input_file}.in", shell=True)   # Runs GS2
 
-        self.load(f"{self.input_path}{self.input_file}")
+        self.load()
 
     def load(
             self,
-            output_path
             ):
         """
         Loads run data
-        output_path : path
-            Location of output file and its name (no file extension). Only needed if part of a scan.
         """
-        self.data = xarray.open_dataset(f"{output_path}.out.nc")
+        self.data = xarray.open_dataset(f"{self.input_path}{self.input_file}.out.nc")
 
     def DMD(
             self,
@@ -194,6 +191,9 @@ class single:
 
         self.input_file = new_name
         self.input_data = newfile
+
+
+        
                 
 
 class scan:
@@ -254,9 +254,33 @@ class scan:
                 self.input_data = io.StringIO(newfile.read())
         for i, value in enumerate(parameter_values):
             self.data.append(single(input_data=self.input_data, input_path=self.input_path))
-            #print(self.data[i].input_path)
             self.data[i].change_input(params=[[parameter_name, parameter_values[i]]])
             self.data[i].run(gs2_path=gs2_path, processors=processors)
+
+    def load(
+        self,
+        parameters
+        ):
+        """
+        Loads run data
+        parameters : list
+            Parameters in the file names to be loaded. E.g. ["beta", "ntheta"]
+        """
+
+        files = []
+        
+        for filename in os.listdir(self.input_path):
+            found = True
+            for parameter in parameters:
+                if parameter not in filename:
+                    found = False
+            if found == True and ".out.nc" in filename:
+                files.append(filename[:-7])
+                print(files)
+
+        for i, file in enumerate(files):
+            self.data.append(single(input_file=file, input_path=self.input_path))
+            self.data[i].load()
 
         
         
@@ -268,7 +292,9 @@ if True:
 
     if True:
         data = scan(input_file=input_file, input_path=input_path)
-        data.run(gs2_path=gs2_path, parameter_name="beta", parameter_values=[0.02, 0.03, 0.04])
+        #data.run(gs2_path=gs2_path, parameter_name="beta", parameter_values=[0.02, 0.03, 0.04])
+        data.load(parameters="beta")
+        data.data[0].DMD("exact")
 
 
 
