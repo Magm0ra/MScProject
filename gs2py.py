@@ -109,16 +109,19 @@ class single:
             self,
             method,
             svd_rank=0,
-            oversampling=5
+            oversampling=5,
+            output=True
     ):
         """
         Performs dynamic mode decomposition on the GS2 output
         method : string
-            DMD method
+            DMD method.
         svd_rank : int
-            svd rank
+            Svd rank.
         oversampling : int
-            oversamling value
+            Oversamling value.
+        output : bool
+            Whether DMD results should be printed or just stored.
         """
         input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values
         input_data = input_data[:-1,0,0,:]
@@ -142,10 +145,13 @@ class single:
             freq, growth = Omega.real, Omega.imag
             freqs.append(freq)
             growths.append(growth)
-        print(f"Frequencies: {freqs}")
-        print(f"Growth rates: {growths}")
+        
         self.freqs = freqs
         self.growth_rates = growths
+
+        if output:
+            print(f"Frequencies: {freqs}")
+            print(f"Growth rates: {growths}")
     
     def change_input(
             self,
@@ -281,7 +287,25 @@ class scan:
         for i, file in enumerate(files):
             self.data.append(single(input_file=file, input_path=self.input_path))
             self.data[i].load()
+    
+    def DMD(
+            self,
+            method,
+            svd_rank=0,
+            oversampling=5
+    ):
+        """
+        Performs dynamic mode decomposition on the GS2 output
+        method : string
+            DMD method
+        svd_rank : int
+            svd rank
+        oversampling : int
+            oversamling value
+        """
 
+        for obj in self.data:
+            obj.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling)
         
         
 
@@ -294,7 +318,7 @@ if True:
         data = scan(input_file=input_file, input_path=input_path)
         #data.run(gs2_path=gs2_path, parameter_name="beta", parameter_values=[0.02, 0.03, 0.04])
         data.load(parameters="beta")
-        data.data[0].DMD("exact")
+        data.DMD("exact", svd_rank=6)
 
 
 
