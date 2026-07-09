@@ -1,5 +1,6 @@
 import xarray, re, os, glob, subprocess, io
 import matplotlib.pyplot as plt
+#from matplotlib.pyplot import 
 from numpy import exp
 from numpy import log as ln
 import numpy as np
@@ -61,11 +62,6 @@ class single:
             The input data. Used to generate a new input file as part of a scan.
         """
 
-        self.title = None
-        self.input_file = None
-        self.input_path = None
-        self.input_data = None
-
         self.title = title
         self.input_file = input_file
         self.input_path = input_path
@@ -103,6 +99,7 @@ class single:
         """
         Loads run data
         """
+        self.input_data = open(f"{self.input_path}{self.input_file}.in", "r")
         self.data = xarray.open_dataset(f"{self.input_path}{self.input_file}.out.nc")
 
     def DMD(
@@ -282,7 +279,6 @@ class scan:
                     found = False
             if found == True and ".out.nc" in filename:
                 files.append(filename[:-7])
-                print(files)
 
         for i, file in enumerate(files):
             self.data.append(single(input_file=file, input_path=self.input_path))
@@ -296,18 +292,86 @@ class scan:
     ):
         """
         Performs dynamic mode decomposition on the GS2 output
-        method : string
-            DMD method
+        method : str
+            DMD method.
         svd_rank : int
-            svd rank
+            Svd rank.
         oversampling : int
-            oversamling value
+            Oversamling value.
         """
 
         for obj in self.data:
             obj.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling)
+
+    def graph(
+            self,
+            x_param,
+            y_param,
+            ax = None,
+            fig = None,
+            color = None
+    ):
+        """
+        Plots the data and returns the figure and axis objects.
+        x_param : str
+            Parameter to be displayed on the x axis.
+        y_param : str
+            Parameter to be displayed on the y axis.
+        ax : subplot
+            Allows data to be added to an existing graph.
+        color : str
+            Colour of the line on the graph.
+        """
+        if ax == None or fig == None:
+            fig, ax = plt.subplots()
         
+        def find_data(data, param):
+            
+            if param == "time":
+                return [data.t]
+            elif param == "omega":
+                return data.freqs
+            elif param == "lambda":
+                return data.growth_rates
+            else:
+                file = data.input_data
+                file.seek(0)    
+                for line in file:
+                    match = re.search(f"{param} = ", line)
+                    if match:
+                        if "!" in line:
+                            line = line.split("!")[0]
+                        line = line.split("=")[1]
+                        return [float(line.strip())]
+
+
+
+
+            for name, value in data.params:
+                if name == param:
+                    return value
+                else:
+                    print("Parameter not found")
+
+
+        x = []; y = []
+        for run in self.data:
+            x.append(find_data(run, x_param))
+            y.append(find_data(run, y_param))
+        x = [list(item) for item in zip(*x)]
+        y = [list(item) for item in zip(*y)]
+        print("========")
+        print(x)
+        print(y)
+        i = 1
+        for x_vals in x:
+            for y_vals in y:
+                ax.plot(x_vals, y_vals, label=f"Instability {i}")
+                i += 1
+        ax.set_xlabel(x_param)
+        ax.set_ylabel(y_param)
         
+        return fig, ax
 
 if True:
     gs2_path = "~/gs2/bin/gs2"
@@ -319,6 +383,9 @@ if True:
         #data.run(gs2_path=gs2_path, parameter_name="beta", parameter_values=[0.02, 0.03, 0.04])
         data.load(parameters="beta")
         data.DMD("exact", svd_rank=6)
+        fig, ax = data.graph(x_param="beta", y_param="omega")
+        plt.legend()
+        plt.show()
 
 
 
