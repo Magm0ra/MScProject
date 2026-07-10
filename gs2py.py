@@ -69,6 +69,7 @@ class single:
         
         self.data = None
         self.params = None
+        self.dmd_params = ["", "", ""]
 
         self.freqs = None           # Mode frequencies
         self.growth_rates = None    # Mode growth rates
@@ -102,12 +103,21 @@ class single:
         self.input_data = open(f"{self.input_path}{self.input_file}.in", "r")
         self.data = xarray.open_dataset(f"{self.input_path}{self.input_file}.out.nc")
 
+        if os.path.exists(f"{self.input_path}{self.input_file}.dmd"):
+            with open(f"{self.input_path}{self.input_file}.dmd", "r") as file:
+                safe_env = {"np": np, "float64": np.float64}
+                lines = file.readlines()
+                self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), int(lines[2].split(":")[1])]
+                self.freqs = eval(lines[3].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+                self.growth_rates = eval(lines[4].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+
     def DMD(
             self,
             method,
             svd_rank=0,
             oversampling=5,
-            output=True
+            output=False,
+            save=False
     ):
         """
         Performs dynamic mode decomposition on the GS2 output
@@ -119,7 +129,14 @@ class single:
             Oversamling value.
         output : bool
             Whether DMD results should be printed or just stored.
+        save : bool
+            Whether to save the DMD results as a .dmd file.
         """
+
+        print(f"Running DMD for {self.input_file}")
+
+        self.dmd_params = [method, svd_rank, oversampling]
+
         input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values
         input_data = input_data[:-1,0,0,:]
         t = self.data.t[:-1]
@@ -149,6 +166,14 @@ class single:
         if output:
             print(f"Frequencies: {freqs}")
             print(f"Growth rates: {growths}")
+
+        if save:
+            with open(f"{self.input_path}{self.input_file}.dmd", "w") as file:
+                file.write(f"Method: {method}\n")
+                file.write(f"Svd rank: {svd_rank}\n")
+                file.write(f"Oversampling: {oversampling}\n")
+                file.write(f"Frequencies: {freqs}\n")
+                file.write(f"Growth rates: {growths}\n")
     
     def change_input(
             self,
@@ -220,10 +245,10 @@ class scan:
             The input data. Not needed if input path and file are given.
         """
 
-        self.title = None
         self.input_file = None
         self.input_path = None
-        self.input_data = None
+
+        self.dmd_params = ["", "", ""]
 
         self.title = title
         if input_file != None and input_path != None:
@@ -278,7 +303,7 @@ class scan:
                 if parameter not in filename:
                     found = False
             if found == True and ".out.nc" in filename:
-                files.append(filename[:-7])
+                files.append(filename[:-7]) 
 
         for i, file in enumerate(files):
             self.data.append(single(input_file=file, input_path=self.input_path))
@@ -288,7 +313,8 @@ class scan:
             self,
             method,
             svd_rank=0,
-            oversampling=5
+            oversampling=5,
+            save=False
     ):
         """
         Performs dynamic mode decomposition on the GS2 output
@@ -298,15 +324,19 @@ class scan:
             Svd rank.
         oversampling : int
             Oversamling value.
+        save : bool
+            Whether to save the DMD results as a .dmd file.
         """
 
         for obj in self.data:
-            obj.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling)
+            obj.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling, save=save)
 
     def graph(
             self,
             x_param,
             y_param,
+            x_limit = None,
+            y_limit = None,
             ax = None,
             fig = None,
             color = None
@@ -360,13 +390,12 @@ class scan:
             y.append(find_data(run, y_param))
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
-        print("========")
-        print(x)
-        print(y)
+        x = x[:x_limit] if x_limit != None else x
+        y = y[:y_limit] if y_limit != None else y
         i = 1
         for x_vals in x:
             for y_vals in y:
-                ax.plot(x_vals, y_vals, label=f"Instability {i}")
+                ax.plot(x_vals, y_vals, label=f"Instability {i}", marker="o", linestyle="")
                 i += 1
         ax.set_xlabel(x_param)
         ax.set_ylabel(y_param)
@@ -375,15 +404,24 @@ class scan:
 
 if True:
     gs2_path = "~/gs2/bin/gs2"
-    input_path = "Test/"
+    input_path = "Test_2_FullScan/"
     input_file = "cyclone_base_case"
 
-    if True:
-        data = scan(input_file=input_file, input_path=input_path)
-        #data.run(gs2_path=gs2_path, parameter_name="beta", parameter_values=[0.02, 0.03, 0.04])
+    data = scan(input_file=input_file, input_path=input_path)
+
+    process = 3
+    if process == 1:
+        print("Running GS2")
+        num = 20
+        data.run(gs2_path=gs2_path, parameter_name="beta", processors=4, parameter_values=np.linspace(0, 0.05, num=(num+1)))
+    if process == 2:
+        print("Running DMD")
         data.load(parameters="beta")
-        data.DMD("exact", svd_rank=6)
-        fig, ax = data.graph(x_param="beta", y_param="omega")
+        data.DMD("exact", svd_rank=6, save=True)
+    if process == 3:
+        print("Loading data")
+        data.load(parameters="beta")
+        fig, ax = data.graph(x_param="beta", y_param="omega", y_limit=3)
         plt.legend()
         plt.show()
 
