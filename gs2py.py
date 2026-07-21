@@ -7,6 +7,7 @@ import numpy as np
 from pydmd import DMD, RDMD
 from pydmd.plotter import plot_summary
 
+
 class GS2py:
     def __init__(
             self,
@@ -100,9 +101,16 @@ class single:
         """
         Loads run data
         """
+        print(f"Loading {self.input_path}{self.input_file}.in")
         self.input_data = open(f"{self.input_path}{self.input_file}.in", "r")
         self.data = xarray.open_dataset(f"{self.input_path}{self.input_file}.out.nc")
 
+    def DMD_load(
+            self,
+            ):
+        """
+        Loads DMD data
+        """
         if os.path.exists(f"{self.input_path}{self.input_file}.dmd"):
             with open(f"{self.input_path}{self.input_file}.dmd", "r") as file:
                 safe_env = {"np": np, "float64": np.float64}
@@ -110,12 +118,18 @@ class single:
                 self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), int(lines[2].split(":")[1])]
                 self.freqs = eval(lines[3].split(":")[1].strip(), {"__builtins__": None}, safe_env)
                 self.growth_rates = eval(lines[4].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+        else:
+            print(f"No DMD data found for {self.input_path}{self.input_file}.dmd")
+
+
 
     def DMD(
             self,
             method,
             svd_rank=0,
             oversampling=5,
+            start_crop=0,
+            end_crop=0,
             output=False,
             save=False
     ):
@@ -127,6 +141,10 @@ class single:
             Svd rank.
         oversampling : int
             Oversamling value.
+        start_crop : int
+            Index to crop the start of the data.
+        end_crop : int
+            Index to crop the end of the data.
         output : bool
             Whether DMD results should be printed or just stored.
         save : bool
@@ -137,15 +155,19 @@ class single:
 
         self.dmd_params = [method, svd_rank, oversampling]
 
-        input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values
+        start_crop = int(start_crop * len(self.data.t) // 1)
+        end_crop = int(len(self.data.t) - end_crop * len(self.data.t) // 1)
+
+        input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values[start_crop:end_crop]
         input_data = input_data[:-1,0,0,:]
         t = self.data.t[:-1]
+        t = t[start_crop:end_crop]
         shape = input_data.shape     
         input_data = input_data.reshape(shape[0], -1).T   # Formats the data so that DMD can be applied
 
         # Sets up the specified DMD method
         if method == "exact":
-            dmd = DMD(svd_rank=svd_rank)
+            dmd = DMD(svd_rank=svd_rank, exact=True)
         elif method == "randomised":
             dmd = RDMD(svd_rank=svd_rank, oversampling=oversampling) 
 
@@ -220,7 +242,35 @@ class single:
         self.input_file = new_name
         self.input_data = newfile
 
-
+    def find_data(self,
+                  param):
+        """
+        Returns the data for a given parameter
+        param : str
+            Parameter to find the data for.
+        """
+            
+        if param == "time":
+            return [self.t]
+        elif param == "omega":
+            return self.freqs
+        elif param == "lambda":
+            return self.growth_rates
+        else:
+            if self.params != None:
+                for name, value in self.params:
+                    if name == param:
+                        return value
+            file = self.input_data
+            file.seek(0)    
+            for line in file:
+                match = re.search(f"{param} = ", line)
+                if match:
+                    if "!" in line:
+                        line = line.split("!")[0]
+                    line = line.split("=")[1]
+                    return [float(line.strip())]
+            print("Parameter not found")
         
                 
 
@@ -308,12 +358,36 @@ class scan:
         for i, file in enumerate(files):
             self.data.append(single(input_file=file, input_path=self.input_path))
             self.data[i].load()
+
+    def DMD_load(
+            self,
+            parameters):
+        """
+        Loads DMD data
+        parameters : list
+            Parameters in the file names to be loaded. E.g. ["beta", "ntheta"]
+        """
+        files = []
+        
+        for filename in os.listdir(self.input_path):
+            found = True
+            for parameter in parameters:
+                if parameter not in filename:
+                    found = False
+            if found == True and ".dmd" in filename:
+                files.append(filename[:-4]) 
+
+        for i, file in enumerate(files):
+            self.data.append(single(input_file=file, input_path=self.input_path))
+            self.data[i].DMD_load()
     
     def DMD(
             self,
             method,
             svd_rank=0,
             oversampling=5,
+            start_crop=0,
+            end_crop=0,
             save=False
     ):
         """
@@ -329,7 +403,21 @@ class scan:
         """
 
         for obj in self.data:
-            obj.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling, save=save)
+            obj.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling, start_crop=start_crop, end_crop=end_crop, save=save)
+
+    def sort(
+            self,
+            parameter
+            ):
+        """
+        Sorts the data based on a parameter value.
+        parameter : str
+            Parameter to sort the data by.
+        """
+
+        
+
+        self.data.sort(key=lambda x: x.find_data(parameter))
 
     def graph(
             self,
@@ -354,40 +442,11 @@ class scan:
         """
         if ax == None or fig == None:
             fig, ax = plt.subplots()
-        
-        def find_data(data, param):
-            
-            if param == "time":
-                return [data.t]
-            elif param == "omega":
-                return data.freqs
-            elif param == "lambda":
-                return data.growth_rates
-            else:
-                file = data.input_data
-                file.seek(0)    
-                for line in file:
-                    match = re.search(f"{param} = ", line)
-                    if match:
-                        if "!" in line:
-                            line = line.split("!")[0]
-                        line = line.split("=")[1]
-                        return [float(line.strip())]
-
-
-
-
-            for name, value in data.params:
-                if name == param:
-                    return value
-                else:
-                    print("Parameter not found")
-
 
         x = []; y = []
         for run in self.data:
-            x.append(find_data(run, x_param))
-            y.append(find_data(run, y_param))
+            x.append(run.find_data(x_param))
+            y.append(run.find_data(y_param))
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
         x = x[:x_limit] if x_limit != None else x
@@ -395,35 +454,60 @@ class scan:
         i = 1
         for x_vals in x:
             for y_vals in y:
-                ax.plot(x_vals, y_vals, label=f"Instability {i}", marker="o", linestyle="")
+                ax.plot(x_vals, y_vals, label=f"Instability {i}", marker="", linestyle="-")
                 i += 1
         ax.set_xlabel(x_param)
         ax.set_ylabel(y_param)
         
         return fig, ax
 
+
 if True:
     gs2_path = "~/gs2/bin/gs2"
-    input_path = "Test_2_FullScan/"
+    input_path = "Test3_DataLocation/Start0.2End0.2/"
     input_file = "cyclone_base_case"
 
     data = scan(input_file=input_file, input_path=input_path)
+    
 
-    process = 3
-    if process == 1:
-        print("Running GS2")
-        num = 20
-        data.run(gs2_path=gs2_path, parameter_name="beta", processors=4, parameter_values=np.linspace(0, 0.05, num=(num+1)))
-    if process == 2:
-        print("Running DMD")
-        data.load(parameters="beta")
-        data.DMD("exact", svd_rank=6, save=True)
-    if process == 3:
-        print("Loading data")
-        data.load(parameters="beta")
-        fig, ax = data.graph(x_param="beta", y_param="omega", y_limit=3)
-        plt.legend()
-        plt.show()
+    if False:
+        obj1 = single(input_path=input_path, input_file=input_file)
+        process = 2
+        if process == 1:
+            obj1.run(gs2_path, 6)
+        if process == 2:
+            input_file = "input_beta0.02"
+            obj1.input_file = input_file
+            obj1.input_path = input_path
+            obj1.load()
+            obj1.DMD("exact", svd_rank=6, start_crop=0.2, end_crop=0.2, save=True)
+        if process == 3:
+            input_file = "input_beta0.02"
+            obj1.input_file = input_file
+            obj1.input_path = input_path
+            obj1.load()
+            #fig, ax = obj1.graph(x_param="time", y_param="omega", y_limit=3)
+            #plt.legend()
+            #plt.show()
+
+
+    if True:
+        process = 3
+        if process == 1:
+            print("Running GS2")
+            num = 20
+            data.run(gs2_path=gs2_path, parameter_name="beta", processors=4, parameter_values=np.linspace(0, 0.05, num=(num+1)))
+        if process == 2:
+            print("Running DMD")
+            data.load(parameters="beta")
+            data.DMD("exact", svd_rank=6, start_crop=0.2, end_crop=0.2, save=True)
+        if process == 3:
+            print("Loading data")
+            data.load(parameters="beta")
+            data.sort(parameter="beta")
+            fig, ax = data.graph(x_param="beta", y_param="lambda", y_limit=3)
+            plt.legend()
+            plt.show()
 
 
 

@@ -1,0 +1,5 @@
+Lambda weights errors, max/mean/mean(|error|)  : 0.160566E-002 -0.101717E-003  0.124877E-003 
+Energy weights errors, max/mean/mean(|error|)  : 0.122962E-009 -0.122962E-009  0.122962E-009 
+Energy_Sub weights errors, max/mean/mean(|error|)  : 0.121597E-012  0.121597E-012  0.121597E-012 
+Energy_Super weights errors, max/mean/mean(|error|)  : 0.123083E-009 -0.123083E-009  0.123083E-009 
+Mixed weights errors, max/mean/mean(|error|)  : 0.401416E-003 -0.254297E-004  0.312191E-004 
