@@ -107,19 +107,22 @@ class single:
 
     def DMD_load(
             self,
+            number = 0
             ):
         """
-        Loads DMD data
+        Loads run data
+        number : int
+            Index number of the output file to load. Default is 0.
         """
-        if os.path.exists(f"{self.input_path}{self.input_file}.dmd"):
-            with open(f"{self.input_path}{self.input_file}.dmd", "r") as file:
+        if os.path.exists(f"{self.input_path}{self.input_file}_{number}.dmd"):
+            with open(f"{self.input_path}{self.input_file}_{number}.dmd", "r") as file:
                 safe_env = {"np": np, "float64": np.float64}
                 lines = file.readlines()
-                self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), int(lines[2].split(":")[1])]
+                self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), int(lines[2].split(":")[1]), int(lines[3].split(":")[1]), int(lines[4].split(":")[1])]
                 self.freqs = eval(lines[3].split(":")[1].strip(), {"__builtins__": None}, safe_env)
                 self.growth_rates = eval(lines[4].split(":")[1].strip(), {"__builtins__": None}, safe_env)
         else:
-            print(f"No DMD data found for {self.input_path}{self.input_file}.dmd")
+            print(f"No DMD data found for {self.input_path}{self.input_file}_{number}.dmd")
 
 
 
@@ -153,12 +156,12 @@ class single:
 
         print(f"Running DMD for {self.input_file}")
 
-        self.dmd_params = [method, svd_rank, oversampling]
+        self.dmd_params = [method, svd_rank, oversampling, start_crop, end_crop]
 
-        start_crop = int(start_crop * len(self.data.t) // 1)
-        end_crop = int(len(self.data.t) - end_crop * len(self.data.t) // 1)
+        start_crop = int(start_crop * len(self.data.t) // 1)                    # Calculates index to crop start of data
+        end_crop = int(len(self.data.t) - end_crop * len(self.data.t) // 1)     # Calculates index to crop end of data
 
-        input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values[start_crop:end_crop]
+        input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values[start_crop:end_crop]   # Extracts the complex data from xarray dataset and crops it
         input_data = input_data[:-1,0,0,:]
         t = self.data.t[:-1]
         t = t[start_crop:end_crop]
@@ -190,13 +193,21 @@ class single:
             print(f"Growth rates: {growths}")
 
         if save:
-            with open(f"{self.input_path}{self.input_file}.dmd", "w") as file:
-                file.write(f"Method: {method}\n")
-                file.write(f"Svd rank: {svd_rank}\n")
-                file.write(f"Oversampling: {oversampling}\n")
-                file.write(f"Frequencies: {freqs}\n")
-                file.write(f"Growth rates: {growths}\n")
-    
+            i = 0
+            while i > -1:
+                if not os.path.exists(f"{self.input_path}{self.input_file}_{i}.dmd"):
+                    with open(f"{self.input_path}{self.input_file}_{i}.dmd", "w") as file:
+                        file.write(f"Method: {method}\n")
+                        file.write(f"Svd rank: {svd_rank}\n")
+                        file.write(f"Oversampling: {oversampling}\n")
+                        file.write(f"Start crop: {self.dmd_params[3]}\n")
+                        file.write(f"End crop: {self.dmd_params[4]}\n")
+                        file.write(f"Frequencies: {freqs}\n")
+                        file.write(f"Growth rates: {growths}\n")
+                    i = -i
+                else:
+                    i += 1
+
     def change_input(
             self,
             params
@@ -423,8 +434,10 @@ class scan:
             self,
             x_param,
             y_param,
-            x_limit = None,
-            y_limit = None,
+            x_min = None,
+            x_max = None,
+            y_min = None,
+            y_max = None,
             ax = None,
             fig = None,
             color = None
@@ -435,6 +448,14 @@ class scan:
             Parameter to be displayed on the x axis.
         y_param : str
             Parameter to be displayed on the y axis.
+        x_min : int
+            Minimum x index to be displayed on the graph.
+        x_max : int
+            Maximum x index to be displayed on the graph.
+        y_min : int
+            Minimum y index to be displayed on the graph.
+        y_max : int
+            Maximum y index to be displayed on the graph.
         ax : subplot
             Allows data to be added to an existing graph.
         color : str
@@ -449,8 +470,8 @@ class scan:
             y.append(run.find_data(y_param))
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
-        x = x[:x_limit] if x_limit != None else x
-        y = y[:y_limit] if y_limit != None else y
+        x = x[x_min:x_max] if x_min != None and x_max != None else x
+        y = y[y_min:y_max] if y_min != None and y_max != None else y
         i = 1
         for x_vals in x:
             for y_vals in y:
@@ -464,7 +485,7 @@ class scan:
 
 if True:
     gs2_path = "~/gs2/bin/gs2"
-    input_path = "Test3_DataLocation/Start0.2End0.2/"
+    input_path = "Test3_DataLocation/"
     input_file = "cyclone_base_case"
 
     data = scan(input_file=input_file, input_path=input_path)
@@ -486,13 +507,13 @@ if True:
             obj1.input_file = input_file
             obj1.input_path = input_path
             obj1.load()
-            #fig, ax = obj1.graph(x_param="time", y_param="omega", y_limit=3)
+            #fig, ax = obj1.graph(x_param="time", y_param="omega", y_min=0, y_max=3)
             #plt.legend()
             #plt.show()
 
 
     if True:
-        process = 3
+        process = 2
         if process == 1:
             print("Running GS2")
             num = 20
@@ -500,12 +521,12 @@ if True:
         if process == 2:
             print("Running DMD")
             data.load(parameters="beta")
-            data.DMD("exact", svd_rank=6, start_crop=0.2, end_crop=0.2, save=True)
+            data.DMD("exact", svd_rank=6, start_crop=0.0, end_crop=0.1, save=True)
         if process == 3:
             print("Loading data")
-            data.load(parameters="beta")
+            data.DMD_load(parameters="beta")
             data.sort(parameter="beta")
-            fig, ax = data.graph(x_param="beta", y_param="lambda", y_limit=3)
+            fig, ax = data.graph(x_param="beta", y_param="lambda", y_min=0, y_max=3)
             plt.legend()
             plt.show()
 

@@ -1,0 +1,28 @@
+Region                    Min (s)   Max (s)  Mean (s)    P0 (s)      Ip min Ip max
+-----------------------------------------------------------------------------------
+Initialization              4.234     4.236     4.235     4.236      1      0
+field matrix invert         0.324     0.325     0.325     0.324      0      2
+field matrix invert mpi     0.034     0.058     0.049     0.058      3      0
+field matrix dump           0.000     0.000     0.000     0.000      0      0
+field matrix read           0.000     0.000     0.000     0.000      0      0
+Advance steps               2.137     2.140     2.139     2.137      0      1
+field solve                 0.311     0.330     0.319     0.320      2      3
+field solve mpi             0.064     0.081     0.070     0.072      2      3
+collisions                  0.000     0.000     0.000     0.000      0      0
+collisions mpi              0.000     0.000     0.000     0.000      0      0
+explicit/nl                 0.000     0.000     0.000     0.000      0      0
+explicit/nl mpi             0.000     0.000     0.000     0.000      0      0
+explicit/nl fft             0.000     0.000     0.000     0.000      1      2
+explicit/nl fields          0.000     0.000     0.000     0.000      0      0
+diagnostics                 1.001     1.015     1.009     1.011      2      3
+Re-initialize               0.000     0.000     0.000     0.000      0      0
+Redistribute                0.000     0.000     0.000     0.000      0      0
+redistribute mpi            0.000     0.000     0.000     0.000      0      0
+redistribute copy           0.000     0.000     0.000     0.000      0      0
+Finishing                   0.001     0.022     0.007     0.022      3      0
+MPI                         0.530     1.086     0.933     0.530      0      1
+Overheads                   0.000     0.000     0.000     0.000      0      0
+Collectives                 0.529     1.085     0.932     0.529      0      1
+PTP                         0.001     0.002     0.001     0.001      0      1
+Sync                        0.000     0.000     0.000     0.000      3      0
+Total                       6.378     6.398     6.383     6.398      3      0
