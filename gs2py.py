@@ -40,9 +40,9 @@ class GS2py:
             Used to identify the data
         """
         if mode == "single":   # Creates single object
-            self.data.append(single(title = title)) 
+            self.data.append(GS2_single(title = title)) 
 
-class single:
+class GS2_single:
 
     def __init__(
             self,
@@ -52,7 +52,7 @@ class single:
             input_data = None
             ):
         """
-        Object for single run automation and data processing
+        Object for single GS2 run automation and data processing
         title : string
             Optional parmaeter to help identify the data.
         input_file : str
@@ -95,22 +95,35 @@ class single:
 
         self.load()
 
-    def load(
+    def input_load(
             self,
+            output=False
             ):
         """
-        Loads run data
+        Loads input data
         """
-        print(f"Loading {self.input_path}{self.input_file}.in")
+        if output:
+            print(f"Loading {self.input_path}{self.input_file}.in")
         self.input_data = open(f"{self.input_path}{self.input_file}.in", "r")
+
+
+    def output_load(
+            self,
+            output=True
+            ):
+        """
+        Loads output data
+        """
+        if output:
+            print(f"Loading {self.input_path}{self.input_file}.out.nc")
         self.data = xarray.open_dataset(f"{self.input_path}{self.input_file}.out.nc")
 
     def DMD_load(
             self,
-            number = 0
+            number=0
             ):
         """
-        Loads run data
+        Loads DMD data
         number : int
             Index number of the output file to load. Default is 0.
         """
@@ -119,9 +132,9 @@ class single:
                 safe_env = {"np": np, "float64": np.float64}
                 lines = file.readlines()
                 self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), 
-                                   int(lines[2].split(":")[1]), int(lines[3].split(":")[1]), int(lines[4].split(":")[1]), int(lines[5].split(":")[1])]
-                self.freqs = eval(lines[3].split(":")[1].strip(), {"__builtins__": None}, safe_env)
-                self.growth_rates = eval(lines[4].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+                                   int(lines[2].split(":")[1]), float(lines[3].split(":")[1]), float(lines[4].split(":")[1]), int(lines[5].split(":")[1])]
+                self.freqs = eval(lines[6].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+                self.growth_rates = eval(lines[7].split(":")[1].strip(), {"__builtins__": None}, safe_env)
         else:
             print(f"No DMD data found for {self.input_path}{self.input_file}_{number}.dmd")
 
@@ -174,6 +187,10 @@ class single:
         t = t[::timestep]
         shape = input_data.shape 
         input_data = input_data.reshape(shape[0], -1).T   # Formats the data so that DMD can be applied
+        if output:
+            print(f"Input data shape: {input_data.shape}")
+            print(f"Time shape: {t.shape}")
+            print(f"Start crop: {start_crop}, End crop: {end_crop}, Timestep: {timestep}")
 
         # Sets up the specified DMD method
         if method == "exact":
@@ -212,7 +229,7 @@ class single:
                         file.write(f"Timestep: {self.dmd_params[5]}\n")
                         file.write(f"Frequencies: {freqs}\n")
                         file.write(f"Growth rates: {growths}\n")
-                    i = -i
+                    i = -1
                 else:
                     i += 1
 
@@ -268,7 +285,6 @@ class single:
         param : str
             Parameter to find the data for.
         """
-            
         if param == "time":
             return [self.t]
         elif param == "omega":
@@ -293,7 +309,7 @@ class single:
                     return [float(line.strip())]
             print("Parameter not found")
         
-                
+
 
 class scan:
 
@@ -305,7 +321,7 @@ class scan:
             input_data = None
             ):
         """
-        Object for single run automation and data processing
+        Object for multiple run automation and data processing
         title : string
             Optional parmaeter to help identify the data.
         input_file : str
@@ -352,7 +368,7 @@ class scan:
             with open(self.input_path + self.input_file + ".in", "r") as newfile:
                 self.input_data = io.StringIO(newfile.read())
         for i, value in enumerate(parameter_values):
-            self.data.append(single(input_data=self.input_data, input_path=self.input_path))
+            self.data.append(GS2_single(input_data=self.input_data, input_path=self.input_path))
             self.data[i].change_input(params=[[parameter_name, parameter_values[i]]])
             self.data[i].run(gs2_path=gs2_path, processors=processors)
 
@@ -363,7 +379,7 @@ class scan:
             mult=1
             ):
         """
-        Loads single run data.
+        Loads GS2 outputs.
         parameters : list
             Parameters in the file names to be loaded. E.g. ["beta", "ntheta"]
         filename : str
@@ -372,11 +388,13 @@ class scan:
             Number of new objects to contain run data. Useful for comapring DMD results for the same simulation outputs.
         """
         for i in range(mult):
-            self.data.append(single(input_file=filename, input_path=self.input_path))
+            self.data.append(GS2_single(input_file=filename, input_path=self.input_path))
+            if self.data[i].input_data == None:
+                            self.data[i].input_load(output=False)
             self.data[i].load()
 
 
-    def batch_load(
+    def scan_load(
         self,
         parameters
         ):
@@ -397,16 +415,22 @@ class scan:
                 files.append(filename[:-7]) 
 
         for i, file in enumerate(files):
-            self.data.append(single(input_file=file, input_path=self.input_path))
-            self.data[i].load()
+            print(f"Loading {self.input_path}{file}.in | {i+1} out of {len(files)} |")
+            self.data.append(GS2_single(input_file=file, input_path=self.input_path))
+            if self.data[i].input_data == None:
+                self.data[i].input_load(output=False)
+            self.data[i].output_load(output=False)
 
-    def DMD_batch_load(
+    def DMD_scan_load(
             self,
-            parameters):
+            parameters,
+            number=0):
         """
         Loads DMD data
         parameters : list
             Parameters in the file names to be loaded. E.g. ["beta", "ntheta"]
+        number : int
+            Index number of the output file to load. Default is 0.
         """
         files = []
         
@@ -415,12 +439,15 @@ class scan:
             for parameter in parameters:
                 if parameter not in filename:
                     found = False
-            if found == True and ".dmd" in filename:
+            if found == True and f"_{number}.dmd" in filename:
                 files.append(filename[:-4]) 
 
         for i, file in enumerate(files):
-            self.data.append(single(input_file=file, input_path=self.input_path))
-            self.data[i].DMD_load()
+            print(f"Loading {self.input_path}{file}.dmd | {i+1} out of {len(files)}|")
+            self.data.append(GS2_single(input_file=file[:-2], input_path=self.input_path))
+            if self.data[i].input_data == None:
+                self.data[i].input_load(output=False)
+            self.data[i].DMD_load(number=number)
     
     def DMD(
             self,
@@ -430,7 +457,8 @@ class scan:
             start_crop=0,
             end_crop=0,
             timestep=1,
-            save=False
+            save=False,
+            output=False
     ):
         """
         Performs dynamic mode decomposition on the GS2 output. Lists or arrays of values can be passed in to scan over multiple values of a parameter.
@@ -444,6 +472,8 @@ class scan:
             Only includes every n'th data point.
         save : bool
             Whether to save the DMD results as a .dmd file.
+        output : bool
+            Whether DMD results and other info should be printed or just stored.
         """
         if type(method) == str:
             method = [method] * len(self.data)
@@ -458,9 +488,8 @@ class scan:
         if type(timestep) == int:
             timestep = [timestep] * len(self.data)
 
-        print(method, svd_rank, oversampling, start_crop, end_crop, timestep)
         for i, obj in enumerate(self.data):
-            obj.DMD(method=method[i], svd_rank=svd_rank[i], oversampling=oversampling[i], start_crop=start_crop[i], end_crop=end_crop[i], timestep=timestep[i], save=save)
+            obj.DMD(method=method[i], svd_rank=svd_rank[i], oversampling=oversampling[i], start_crop=start_crop[i], end_crop=end_crop[i], timestep=timestep[i], save=save, output=output)
 
     def sort(
             self,
@@ -514,14 +543,16 @@ class scan:
         for run in self.data:
             x.append(run.find_data(x_param))
             y.append(run.find_data(y_param))
+
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
+
         x = x[x_min:x_max] if x_min != None and x_max != None else x
         y = y[y_min:y_max] if y_min != None and y_max != None else y
         i = 1
         for x_vals in x:
             for y_vals in y:
-                ax.plot(x_vals, y_vals, label=f"Instability {i}", marker="+", linestyle="")
+                ax.plot(x_vals, y_vals, label=f"Instability {i}", marker="", linestyle="-")
                 i += 1
         ax.set_xlabel(x_param)
         ax.set_ylabel(y_param)
@@ -531,89 +562,31 @@ class scan:
 
 if True:
     gs2_path = "~/gs2/bin/gs2"
-    input_path = "Test3_DataLocation/"
+    input_path = "Test_3_DataLocation/"
     input_file = "cyclone_base_case"
 
-
-    if False:
-        obj1 = single(input_path=input_path, input_file=input_file)
-        process = 2
-        if process == 1:
-            obj1.run(gs2_path, 6)
-        if process == 2:
-            input_file = "input_beta0.02"
-            obj1.input_file = input_file
-            obj1.input_path = input_path
-            obj1.load()
-            obj1.DMD("exact", svd_rank=6, start_crop=0.2, end_crop=0.2, save=True)
-        if process == 3:
-            input_file = "input_beta0.02"
-            obj1.input_file = input_file
-            obj1.input_path = input_path
-            obj1.load()
-            #fig, ax = obj1.graph(x_param="time", y_param="omega", y_min=0, y_max=3)
-            #plt.legend()
-            #plt.show()
 
 
     if True:
         data = scan(input_file=input_file, input_path=input_path)
-        process = 2
         if False:
             print("Running GS2")
-            num = 20
-            data.run(gs2_path=gs2_path, parameter_name="beta", processors=4, parameter_values=np.linspace(0, 0.05, num=(num+1)))
-        if True:
+            num = 100
+            data.run(gs2_path=gs2_path, parameter_name="beta", processors=4, parameter_values=np.linspace(0, 0.05, num=(num+1))[1:])
+        if False:
             print("Running DMD")
-            data.load(filename="input_beta0.02", mult=4)
-            data.DMD("exact", svd_rank=6, start_crop=0.0, end_crop=0.0, timestep=[1, 10, 15, 30], save=False)
+            data.scan_load(parameters=["beta"])
+            data.sort(parameter="beta")
+            data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=True)
+        if False:
+                print("Running DMD")
+                data.load(filename="input_beta0.02")
+                data.DMD("exact", svd_rank=0, start_crop=0.0, end_crop=0.0, timestep=1, save=False, output=True)
         if True:
             print("Loading data")
-            data.sort(parameter="timestep")
-            fig, ax = data.graph(x_param="timestep", y_param="omega", y_min=0, y_max=1)
+            data.DMD_scan_load(parameters=["beta"])
+            data.sort(parameter="beta")
+            print("Graphing data")
+            fig, ax = data.graph(x_param="beta", y_param="lambda", y_min=0, y_max=3)
             plt.legend()
             plt.show()
-
-
-
-    if False:
-        obj = single(input_path=input_path, input_file="input_beta0.02")
-        if False:
-            obj.change_input([["beta", 0.05]])
-        if False:
-            obj.run(gs2_path, 6)
-        if True:
-            obj.load()
-            obj.DMD("exact", svd_rank=6, start_crop=0, end_crop=0, timestep=1, save=False)
-            obj.DMD("exact", svd_rank=6, start_crop=0, end_crop=0, timestep=10, save=False)
-            obj.DMD("exact", svd_rank=6, start_crop=0, end_crop=0, timestep=30, save=False)
-
-        if False:
-            #phi = (obj.data.phi_t.isel(ri=0) + 1j*obj.data.phi_t.isel(ri=1)).values
-            #t = obj.data.t
-
-            obj.DMD("exact")
-    
-    if False:
-        obj1 = single(input_path=input_path, input_file=input_file)
-        obj1.change_input([["nwrite", 1]])
-
-        #obj1.run(gs2_path, 6)
-        obj1.load(f"{obj1.input_path}{obj1.input_file}")
-        obj1.DMD("exact")
-
-        print("---")
-        obj2 = single(input_path=input_path, input_file=input_file)
-        obj2.change_input([["nwrite", 5]])
-
-        #obj2.run(gs2_path, 6)
-        obj2.load(f"{obj2.input_path}{obj2.input_file}")
-        obj2.DMD("exact")
-
-        print("---")
-        obj3 = single(input_path=input_path, input_file=input_file)
-        obj3.change_input([["nwrite", 10]])
-
-        #obj3.run(gs2_path, 6)
-        obj3.load(f"{obj3.input_path}{obj3.input_file}")
-        obj3.DMD("exact")
