@@ -70,6 +70,9 @@ class GS2_single:
         
         self.data = None
         self.params = None
+
+        self.DMD_data = []
+
         self.dmd_params = ["", "", ""]
 
         self.freqs = None           # Mode frequencies
@@ -120,23 +123,20 @@ class GS2_single:
 
     def DMD_load(
             self,
+            filename,
             number=0
-            ):
+    ):
         """
         Loads DMD data
+        filename : str
+            Name of the DMD file to load.
         number : int
             Index number of the output file to load. Default is 0.
         """
-        if os.path.exists(f"{self.input_path}{self.input_file}_{number}.dmd"):
-            with open(f"{self.input_path}{self.input_file}_{number}.dmd", "r") as file:
-                safe_env = {"np": np, "float64": np.float64}
-                lines = file.readlines()
-                self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), 
-                                   int(lines[2].split(":")[1]), float(lines[3].split(":")[1]), float(lines[4].split(":")[1]), int(lines[5].split(":")[1])]
-                self.freqs = eval(lines[6].split(":")[1].strip(), {"__builtins__": None}, safe_env)
-                self.growth_rates = eval(lines[7].split(":")[1].strip(), {"__builtins__": None}, safe_env)
-        else:
-            print(f"No DMD data found for {self.input_path}{self.input_file}_{number}.dmd")
+        
+        print(f"Loading {self.input_path}{filename}.dmd")
+        self.DMD_data.append(DMD_single(parent=self))
+        self.DMD_data[-1].load(number=number)
 
 
 
@@ -148,90 +148,58 @@ class GS2_single:
             start_crop=0,
             end_crop=0,
             timestep=1,
-            output=False,
-            save=False
+            save=False,
+            output=False
     ):
         """
-        Performs dynamic mode decomposition on the GS2 output
-        method : string
+        Performs dynamic mode decomposition on the GS2 output. Lists or arrays of values can be passed in to scan over multiple values of a parameter.
+        method : str
             DMD method.
         svd_rank : int
             Svd rank.
         oversampling : int
             Oversamling value.
-        start_crop : int
-            Index to crop the start of the data.
-        end_crop : int
-            Index to crop the end of the data.
         timestep : int
             Only includes every n'th data point.
-        output : bool
-            Whether DMD results should be printed or just stored.
         save : bool
             Whether to save the DMD results as a .dmd file.
+        output : bool
+            Whether DMD results and other info should be printed or just stored.
         """
+        count = 1
+    
+        for i in [0,1]:
+            if type(method) == str:
+                method = [method] * count
+            elif i == 0:
+                count = len(method)
+            if type(svd_rank) == int:
+                svd_rank = [svd_rank] * count
+            elif i == 0:
+                count = len(svd_rank)
+            if type(oversampling) == int:
+                oversampling = [oversampling] * count
+            elif i == 0:
+                count = len(oversampling)
+            if type(start_crop) == float:
+                start_crop = [start_crop] * count
+            elif i == 0:
+                count = len(start_crop)
+            if type(end_crop) == float:
+                end_crop = [end_crop] * count
+            elif i == 0:
+                count = len(end_crop)
+            if type(timestep) == int:
+                timestep = [timestep] * count
+            elif i == 0:
+                count = len(timestep)
 
-        print(f"Running DMD for {self.input_file}")
-
-        self.dmd_params = [method, svd_rank, oversampling, start_crop, end_crop, timestep]
-
-        start_crop = int(start_crop * len(self.data.t) // 1)                    # Calculates index to crop start of data
-        end_crop = int(len(self.data.t) - end_crop * len(self.data.t) // 1)     # Calculates index to crop end of data
-
-        input_data = (self.data.phi_t.isel(ri=0) + 1j*self.data.phi_t.isel(ri=1)).values    # Extracts the complex data from xarray dataset
-        input_data = input_data[start_crop:end_crop]    # Crops the data to the specified region
-        input_data = input_data[::timestep]   # Only includes every n'th data point
-        input_data = input_data[:-1,0,0,:]
-        t = self.data.t[:-1]
-        t = t[start_crop:end_crop]
-        t = t[::timestep]
-        shape = input_data.shape 
-        input_data = input_data.reshape(shape[0], -1).T   # Formats the data so that DMD can be applied
-        if output:
-            print(f"Input data shape: {input_data.shape}")
-            print(f"Time shape: {t.shape}")
-            print(f"Start crop: {start_crop}, End crop: {end_crop}, Timestep: {timestep}")
-
-        # Sets up the specified DMD method
-        if method == "exact":
-            dmd = DMD(svd_rank=svd_rank, exact=True)
-        elif method == "randomised":
-            dmd = RDMD(svd_rank=svd_rank, oversampling=oversampling) 
-
-        dmd.fit(input_data)          # Runs DMD
-
-        eigenvalues = dmd.eigs  # Extracts eigenvalues
-        t = np.mean(np.diff(t)) # Calculates average timestep
-        freqs, growths = [], []     # Sets up empty lists for data storage
-        for eigenvalue in eigenvalues:  # Extracts frequencies and growth rates
-            Omega = ln(eigenvalue)/(-1j * t)
-            freq, growth = Omega.real, Omega.imag
-            freqs.append(freq)
-            growths.append(growth)
+        j = len(self.DMD_data) - 1
+        for i in range(count):
+                    self.DMD_data.append(DMD_single(parent=self))
+                    self.DMD_data[i + j].run(method=method[i], svd_rank=svd_rank[i], oversampling=oversampling[i], start_crop=start_crop[i], end_crop=end_crop[i], timestep=timestep[i], save=save, output=output)
         
-        self.freqs = freqs
-        self.growth_rates = growths
-
-        if output:
-            print(f"Frequencies: {freqs}")
-            print(f"Growth rates: {growths}")
-
-        if save:
-            i = 0
-            while i > -1:
-                if not os.path.exists(f"{self.input_path}{self.input_file}_{i}.dmd"):
-                    with open(f"{self.input_path}{self.input_file}_{i}.dmd", "w") as file:
-                        file.write(f"Method: {method}\n")
-                        file.write(f"Svd rank: {svd_rank}\n")
-                        file.write(f"Oversampling: {oversampling}\n")
-                        file.write(f"Start crop: {self.dmd_params[3]}\n")
-                        file.write(f"End crop: {self.dmd_params[4]}\n")
-                        file.write(f"Timestep: {self.dmd_params[5]}\n")
-                        file.write(f"Frequencies: {freqs}\n")
-                        file.write(f"Growth rates: {growths}\n")
-                    i = -1
-                else:
-                    i += 1
+            
 
     def change_input(
             self,
@@ -285,12 +253,16 @@ class GS2_single:
         param : str
             Parameter to find the data for.
         """
+        #print(self.DMD_data[0])
+        #print(self.DMD_data)
+        #a = [obj.freqs for obj in self.DMD_data]
+        #print(a)
         if param == "time":
             return [self.t]
         elif param == "omega":
-            return self.freqs
+            return [DMD_data.freqs for DMD_data in self.DMD_data][0]
         elif param == "lambda":
-            return self.growth_rates
+            return [DMD_data.growth_rates for DMD_data in self.DMD_data][0]
         elif param == "timestep":
             return [self.dmd_params[5]]
         else:
@@ -309,7 +281,140 @@ class GS2_single:
                     return [float(line.strip())]
             print("Parameter not found")
         
+class DMD_single:
 
+    def __init__(
+            self,
+            title = None,
+            parent=None
+            ):
+        """
+        Object for single DMD run automation and data processing
+        title : string
+            Optional parmaeter to help identify the data.
+        parent : GS2_single
+            The GS2_single object that this DMD_single object is associated with.
+        """
+
+        self.title = title
+        self.parent = parent
+        
+        self.dmd_params = ["", "", ""]  # DMD parameters.
+
+        self.freqs = None           # Mode frequencies
+        self.growth_rates = None    # Mode growth rates
+
+    def run(
+                self,
+                method,
+                svd_rank=0,
+                oversampling=5,
+                start_crop=0,
+                end_crop=0,
+                timestep=1,
+                output=False,
+                save=False
+        ):
+            """
+            Performs dynamic mode decomposition on the GS2 output
+            method : string
+                DMD method.
+            svd_rank : int
+                Svd rank.
+            oversampling : int
+                Oversamling value.
+            start_crop : int
+                Index to crop the start of the data.
+            end_crop : int
+                Index to crop the end of the data.
+            timestep : int
+                Only includes every n'th data point.
+            output : bool
+                Whether DMD results should be printed or just stored.
+            save : bool
+                Whether to save the DMD results as a .dmd file.
+            """
+    
+            print(f"Running DMD for {self.parent.input_file}")
+    
+            self.dmd_params = [method, svd_rank, oversampling, start_crop, end_crop, timestep]
+    
+            start_crop = int(start_crop * len(self.parent.data.t) // 1)                    # Calculates index to crop start of data
+            end_crop = int(len(self.parent.data.t) - end_crop * len(self.parent.data.t) // 1)     # Calculates index to crop end of data
+    
+            input_data = (self.parent.data.phi_t.isel(ri=0) + 1j*self.parent.data.phi_t.isel(ri=1)).values    # Extracts the complex data from xarray dataset
+            input_data = input_data[start_crop:end_crop]    # Crops the data to the specified region
+            input_data = input_data[::timestep]   # Only includes every n'th data point
+            input_data = input_data[:-1,0,0,:]
+            t = self.parent.data.t[:-1]
+            t = t[start_crop:end_crop]
+            t = t[::timestep]
+            shape = input_data.shape 
+            input_data = input_data.reshape(shape[0], -1).T   # Formats the data so that DMD can be applied
+            if output:
+                print(f"Input data shape: {input_data.shape}")
+                print(f"Time shape: {t.shape}")
+                print(f"Start crop: {start_crop}, End crop: {end_crop}, Timestep: {timestep}")
+    
+            # Sets up the specified DMD method
+            if method == "exact":
+                dmd = DMD(svd_rank=svd_rank, exact=True)
+            elif method == "randomised":
+                dmd = RDMD(svd_rank=svd_rank, oversampling=oversampling) 
+    
+            dmd.fit(input_data)          # Runs DMD
+    
+            eigenvalues = dmd.eigs  # Extracts eigenvalues
+            t = np.mean(np.diff(t)) # Calculates average timestep
+            freqs, growths = [], []     # Sets up empty lists for data storage
+            for eigenvalue in eigenvalues:  # Extracts frequencies and growth rates
+                Omega = ln(eigenvalue)/(-1j * t)
+                freq, growth = Omega.real, Omega.imag
+                freqs.append(freq)
+                growths.append(growth)
+            
+            self.freqs = freqs
+            self.growth_rates = growths
+    
+            if output:
+                print(f"Frequencies: {freqs}")
+                print(f"Growth rates: {growths}")
+    
+            if save:
+                i = 0
+                while i > -1:
+                    if not os.path.exists(f"{self.parent.input_path}{self.parent.input_file}_{i}.dmd"):
+                        with open(f"{self.parent.input_path}{self.parent.input_file}_{i}.dmd", "w") as file:
+                            file.write(f"Method: {method}\n")
+                            file.write(f"Svd rank: {svd_rank}\n")
+                            file.write(f"Oversampling: {oversampling}\n")
+                            file.write(f"Start crop: {self.dmd_params[3]}\n")
+                            file.write(f"End crop: {self.dmd_params[4]}\n")
+                            file.write(f"Timestep: {self.dmd_params[5]}\n")
+                            file.write(f"Frequencies: {freqs}\n")
+                            file.write(f"Growth rates: {growths}\n")
+                        i = -1
+                    else:
+                        i += 1
+    def load(
+            self,
+            number=0
+            ):
+            """
+            Loads DMD data
+            number : int
+                Index number of the output file to load. Default is 0.
+            """
+            if os.path.exists(f"{self.parent.input_path}{self.parent.input_file}_{number}.dmd"):
+                with open(f"{self.parent.input_path}{self.parent.input_file}_{number}.dmd", "r") as file:
+                    safe_env = {"np": np, "float64": np.float64}
+                    lines = file.readlines()
+                    self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), 
+                                       int(lines[2].split(":")[1]), float(lines[3].split(":")[1]), float(lines[4].split(":")[1]), int(lines[5].split(":")[1])]
+                    self.freqs = eval(lines[6].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+                    self.growth_rates = eval(lines[7].split(":")[1].strip(), {"__builtins__": None}, safe_env)
+            else:
+                print(f"No DMD data found for {self.parent.input_path}{self.parent.input_file}_{number}.dmd")
 
 class scan:
 
@@ -443,11 +548,10 @@ class scan:
                 files.append(filename[:-4]) 
 
         for i, file in enumerate(files):
-            print(f"Loading {self.input_path}{file}.dmd | {i+1} out of {len(files)}|")
             self.data.append(GS2_single(input_file=file[:-2], input_path=self.input_path))
             if self.data[i].input_data == None:
                 self.data[i].input_load(output=False)
-            self.data[i].DMD_load(number=number)
+            self.data[i].DMD_load(number=number, filename=file)
     
     def DMD(
             self,
@@ -475,22 +579,10 @@ class scan:
         output : bool
             Whether DMD results and other info should be printed or just stored.
         """
-        if type(method) == str:
-            method = [method] * len(self.data)
-        if type(svd_rank) == int:
-            svd_rank = [svd_rank] * len(self.data)
-        if type(oversampling) == int:
-            oversampling = [oversampling] * len(self.data)
-        if type(start_crop) == float:
-            start_crop = [start_crop] * len(self.data)
-        if type(end_crop) == float:
-            end_crop = [end_crop] * len(self.data)
-        if type(timestep) == int:
-            timestep = [timestep] * len(self.data)
 
-        for i, obj in enumerate(self.data):
-            obj.DMD(method=method[i], svd_rank=svd_rank[i], oversampling=oversampling[i], start_crop=start_crop[i], end_crop=end_crop[i], timestep=timestep[i], save=save, output=output)
-
+        for run in self.data:
+            run.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling, start_crop=start_crop, end_crop=end_crop, timestep=timestep, save=save, output=output)
+        
     def sort(
             self,
             parameter
@@ -543,7 +635,6 @@ class scan:
         for run in self.data:
             x.append(run.find_data(x_param))
             y.append(run.find_data(y_param))
-
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
 
@@ -562,10 +653,15 @@ class scan:
 
 if True:
     gs2_path = "~/gs2/bin/gs2"
-    input_path = "Test_3_DataLocation/"
+    input_path = "Test_1/"
     input_file = "cyclone_base_case"
 
 
+    if False:
+        input_file = "input_beta0.02"
+        data = GS2_single(input_file=input_file, input_path=input_path)
+        data.output_load(output=False)
+        data.DMD(method="exact", svd_rank=0, start_crop=0.0, end_crop=0.0, timestep=1, save=False, output=True)
 
     if True:
         data = scan(input_file=input_file, input_path=input_path)
