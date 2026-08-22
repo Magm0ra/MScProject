@@ -7,6 +7,7 @@ import numpy as np
 from pydmd import DMD, RDMD
 from pydmd.plotter import plot_summary
 import matplotlib.colors as clr
+from scipy.optimize import linear_sum_assignment
 
 
 class GS2py:
@@ -133,7 +134,7 @@ class GS2_single:
             Index number of the output file to load. Default is 0.
         """
         
-        print(f"Loading {self.input_path}{filename}.npz")
+        #print(f"Loading {self.input_path}{filename}.npz")
         self.DMD_data.append(DMD_single(parent=self))
         self.DMD_data[-1].load(number=number)
 
@@ -188,7 +189,13 @@ class GS2_single:
                                              timestep=timestep[i], save=save, output=output, prev_modes=prev_modes.DMD_data[i + j] if prev_modes != None else None,
                                              bias=bias)
         
-            
+    def mode_detect(
+            self,
+            prev_modes,
+            bias,
+            number=0
+            ):
+        self.DMD_data[number].mode_detect(prev_modes=prev_modes.DMD_data[number], bias=bias)
 
     def change_input(
             self,
@@ -294,6 +301,20 @@ class DMD_single:
         self.growth_rates = None    # Mode growth rates
         self.modes = None           # Eigenmodes
 
+        self.sorted = False
+        self.bias = None
+        self.order = []
+
+    def __str__(self):
+        print(f"method={self.dmd_params[0]}")
+        print(f"svd_rank={self.dmd_params[1]}")
+        print(f"oversampling={self.dmd_params[2]}")
+        print(f"start_crop={self.dmd_params[3]}")
+        print(f"end_crop={self.dmd_params[4]}")
+        print(f"timestep={self.dmd_params[5]}")
+        print(f"sorted={self.sorted}")
+        print(f"bias={self.bias}")
+
     def run(
                 self,
                 method,
@@ -363,11 +384,12 @@ class DMD_single:
             eigenvalues = dmd.eigs  # Extracts eigenvalues
             t = np.mean(np.diff(t)) # Calculates average timestep
             freqs, growths = [], []     # Sets up empty lists for data storage
-            for eigenvalue in eigenvalues:  # Extracts frequencies and growth rates
+            for i, eigenvalue in enumerate(eigenvalues):  # Extracts frequencies and growth rates
                 Omega = ln(eigenvalue)/(-1j * t)
                 freq, growth = Omega.real, Omega.imag
                 freqs.append(freq)
                 growths.append(growth)
+                self.order.append(i)
             
 
             modes = dmd.modes
@@ -390,38 +412,42 @@ class DMD_single:
                 print(f"Growth rates: {growths}")
     
             if save:
-                i = 0
-                while i > -1:
-                    if not os.path.exists(f"{self.parent.input_path}{self.parent.input_file}_{i}.npz"):
-                        #with open(f"{self.parent.input_path}{self.parent.input_file}_{i}.dmd", "w") as file:
-                        #    np.set_printoptions(threshold=np.inf)
-                        #    file.write(f"Method: {method}\n")
-                        #    file.write(f"Svd rank: {svd_rank}\n")
-                        #    file.write(f"Oversampling: {oversampling}\n")
-                        #    file.write(f"Start crop: {self.dmd_params[3]}\n")
-                        #    file.write(f"End crop: {self.dmd_params[4]}\n")
-                        #    file.write(f"Timestep: {self.dmd_params[5]}\n")
-                        #    file.write(f"Frequencies: {freqs}\n")
-                        #    file.write(f"Growth rates: {growths}\n")
-                        #    file.write(f"Eigenmodes: {modes}\n")
-                        filename = f"{self.parent.input_path}{self.parent.input_file}_{i}.npz"
-                        np.savez_compressed(
-                            filename,
+                self.save()
+    
+    def save(self,
+             ):
+        '''
+        Saves DMD results
+        '''
+        i = 0
+        while i > -1:
+            if not os.path.exists(f"{self.parent.input_path}{self.parent.input_file}_{i}.npz"):
+                filename = f"{self.parent.input_path}{self.parent.input_file}_{i}.npz"
+                np.savez_compressed(
+                    filename,
 
-                            modes=modes,
-                            freqs=freqs,
-                            growths=growths,
+                    # Data on mode identification/sorting
+                    sorted=self.sorted,     # Whether mode identification has been applied
+                    bias=self.bias,         # The bias against swapping mode order
+                    order=self.order,       # Order of modes in terms of indexes of the pre-sorted modes
 
-                            method=method,
-                            svd_rank=svd_rank,
-                            oversampling=oversampling,
-                            start_crop=self.dmd_params[3],
-                            end_crop=self.dmd_params[4],
-                            timestep=self.dmd_params[5]
-                        )
-                        i = -1
-                    else:
-                        i += 1
+                    # DMD output data
+                    modes=self.modes,    # Mode data
+                    freqs=self.freqs,    # Frequencies
+                    growths=self.growth_rates,# Growth rates
+
+                    # DMD input parameters
+                    method=self.dmd_params[0],      # DMD method
+                    svd_rank=self.dmd_params[1],    # SVD rank
+                    oversampling=self.dmd_params[2],# Oversampling value
+                    start_crop=self.dmd_params[3],  # Percentage of data cropped off the start
+                    end_crop=self.dmd_params[4],    # Percentage of data cropped off the end
+                    timestep=self.dmd_params[5]     # DMD time step
+                )
+                i = -1
+            else:
+                i += 1
+            
     def mode_detect(
             self,
             prev_modes,
@@ -430,37 +456,80 @@ class DMD_single:
         growths = self.growth_rates
         freqs = self.freqs
         modes = self.modes
+        a_freqs = freqs
+        a_growths = growths
+        sort_list = np.argsort(growths)[::-1]
+        #freqs = [freqs[arg] for arg in sort_list]
+        #growths = [growths[arg] for arg in sort_list]
+        freqs = [freqs[arg] for arg in prev_modes.order]
+        growths = [growths[arg] for arg in prev_modes.order]
+        o_freqs = freqs
+        o_growths = growths
+
+
         n_modes = modes.shape[1]
         rankings = []
         for i in range(n_modes):
             comparisons = [[], []]      # [Growth rate differences, Frequency differences]
             for j in range(n_modes):
-                comparisons[0].append((np.abs(freqs[i] - prev_modes.freqs[j])))
-                comparisons[1].append((np.abs(growths[i] - prev_modes.growth_rates[j])))
+                comparisons[0].append((np.abs(freqs[j] - prev_modes.freqs[i])))
+                comparisons[1].append((np.abs(growths[j] - prev_modes.growth_rates[i])))
             freq_max = max(comparisons[0])
             growth_max = max(comparisons[1])
             comparisons[0] = [x / freq_max for x in comparisons[0]]
             comparisons[1] = [x / growth_max for x in comparisons[1]]
+            if self.parent.find_data("beta")[0] <= 0.0015 and self.parent.find_data("beta")[0] >= 0.001 and False:
+                print(self.parent.find_data("beta"))
+                print(comparisons[0])
+                print(comparisons[1])
+                print([np.average(x) for x in zip(comparisons[0], comparisons[1])])
+                print("")
             rankings.append([np.average(x) for x in zip(comparisons[0], comparisons[1])])
+            #rankings.append([x[0] * x[1] for x in zip(comparisons[0], comparisons[1])])
+            #rankings.append(comparisons[0])
         bias_list = [[bias ** (np.abs(i-j)) for i in range(n_modes)] for j in range(n_modes)]
         rankings = [[i * j for i, j in zip(rank_row, bias_row)] for rank_row, bias_row in zip(rankings, bias_list)]
         link = [[]] * len(rankings)
         fit = [[]] * len(rankings)
-        for i in range(len(rankings)):
-            min_ranks = [min(row) for row in rankings]
-            min_args = [np.argmin(row) for row in rankings]
-            min_rank = np.min(min_ranks)
-            min_arg = np.argmin(min_ranks)
-            link[min_arg], fit[min_arg] = int(min_args[min_arg]), min_rank
-            rankings[min_arg] = [100] * len(rankings[min_arg])
-            for j in range(len(rankings)):
-                rankings[j][min_args[min_arg]] = 100
-        freqs = [freqs[arg] for arg in link]
-        growths = [growths[arg] for arg in link]
+        if True:
+            row_ind, col_ind = linear_sum_assignment(rankings)
+            link = col_ind
+        else:
+            for i in range(len(rankings)):
+                min_ranks = [min(row) for row in rankings]
+                min_args = [np.argmin(row) for row in rankings]
+                min_rank = np.min(min_ranks)
+                min_arg = np.argmin(min_ranks)
+                link[min_arg], fit[min_arg] = int(min_args[min_arg]), min_rank
+                rankings[min_arg] = [1e50] * len(rankings[min_arg])
+                for j in range(len(rankings)):
+                    rankings[j][min_args[min_arg]] = 1e50
+        #sorted_freqs = np.zeros_like(freqs)
+        #sorted_growths = np.zeros_like(freqs)
+        #sorted_freqs[link] = freqs
+        #sorted_growths[link] = growths
 
-        self.freqs = freqs
-        self.growth_rates = growths
+
+        self.freqs = [freqs[arg] for arg in link]
+        self.growth_rates = [growths[arg] for arg in link]
         self.modes = modes
+        self.order = [prev_modes.order[arg] for arg in link]
+        self.sorted = True
+        #if (link != np.array([0, 1, 2, 3, 4, 5])).any():
+        #print(self.parent.find_data("beta"), prev_modes.parent.find_data("beta"))
+        if self.parent.find_data("beta")[0] <= 0.005 and counter == 0 and False:
+            print(self.parent.find_data("beta"), prev_modes.parent.find_data("beta"), bias)
+            print(link)
+            print(self.order, prev_modes.order)
+            for i in range(len(freqs)):
+                print(prev_modes.growth_rates[i], a_growths[i], o_growths[i], self.growth_rates[i])
+            for i in range(len(rankings)):
+                print(rankings[i])            
+            print("")
+            #debug[0].append([counter, self.parent.find_data("beta"), bias, np.array(link)])
+            #debug[1].append([prev_modes.freqs, o_freqs, freqs])
+        
+
     
     def load(
             self,
@@ -473,27 +542,19 @@ class DMD_single:
             """
             filepath = f"{self.parent.input_path}{self.parent.input_file}_{number}.npz"
             if os.path.exists(filepath):
-                #with open(f"{self.parent.input_path}{self.parent.input_file}_{number}.dmd", "r") as file:
-                #    safe_env = {"np": np, "float64": np.float64}
-                #    lines = file.readlines()
-                #    self.dmd_params = [lines[0].split(":")[1].strip(), int(lines[1].split(":")[1]), 
-                #                       int(lines[2].split(":")[1]), float(lines[3].split(":")[1]), float(lines[4].split(":")[1]), int(lines[5].split(":")[1])]
-                #    self.freqs = eval(lines[6].split(":")[1].strip(), {"__builtins__": None}, safe_env)
-                #    self.growth_rates = eval(lines[7].split(":")[1].strip(), {"__builtins__": None}, safe_env)
-                #    self.modes = eval(lines[8].split(":")[1].strip(), {"__builtins__": None}, safe_env)
                 loaded_data = np.load(filepath)
                 self.modes = loaded_data["modes"]        # Complex array of shape (N_space, N_modes)
                 self.freqs = loaded_data["freqs"]        # Real frequencies
                 self.growth_rates = loaded_data["growths"]    # Real growth rates
 
                 # Extract metadata
+                self.order = loaded_data["order"]
                 method = str(loaded_data["method"])
                 svd_rank = int(loaded_data["svd_rank"])
                 start_crop = int(loaded_data["start_crop"])
             
                 # Close the file object when done
                 loaded_data.close()
-
 
             else:
                 print(f"No DMD data found for {self.parent.input_path}{self.parent.input_file}_{number}.dmd")
@@ -671,7 +732,16 @@ class scan:
         for i, run in enumerate(self.data):
             run.DMD(method=method, svd_rank=svd_rank, oversampling=oversampling, start_crop=start_crop, end_crop=end_crop, timestep=timestep, save=save,
                      output=output, prev_modes=self.data[i-1] if i > 0 and mode_verification else None, bias=bias)
-        
+
+    def mode_detect(
+            self,
+            bias=1,
+            number=0
+    ): 
+        for i, run in enumerate(self.data[1:]):
+            #print(self.data[i].find_data("beta"), run.find_data("beta"))
+            run.mode_detect(prev_modes=self.data[i], bias=bias, number=number)
+    
     def sort(
             self,
             parameter
@@ -682,9 +752,16 @@ class scan:
             Parameter to sort the data by.
         """
 
-        
-
         self.data.sort(key=lambda x: x.find_data(parameter))
+
+    def find_data(
+            self,
+            param
+    ):
+        data = []
+        for run in self.data:
+            data.append(np.array(run.find_data(param)))
+        return data
 
     def graph(
             self,
@@ -718,7 +795,6 @@ class scan:
         color : str
             Colour of the line on the graph. Can be a colormap name.
         """
-
         x = []; y = []
         for run in self.data:
             x.append(run.find_data(x_param))
@@ -744,7 +820,7 @@ class scan:
         i = 0
         for x_vals in x:
             for y_vals in y:
-                ax.plot(x_vals, y_vals, label=None, marker="+", linestyle="", color=line_colors[i])
+                ax.plot(x_vals, y_vals, label=None, marker="", linestyle="-", color=line_colors[i])
                 i += 1
         ax.set_xlabel(x_param)
         ax.set_ylabel(y_param)
@@ -756,7 +832,10 @@ if True:
     gs2_path = "~/gs2/bin/gs2"
     input_path = "FullScan/"
     input_file = "cyclone_base_case"
-
+    global debug
+    debug = [[], []]
+    global counter
+    counter = 0
 
     if False:
         input_file = "input_beta0.02"
@@ -769,6 +848,7 @@ if True:
 
     if True:
         data = scan(input_file=input_file, input_path=input_path)
+        data2 = scan(input_file=input_file, input_path=input_path)
         if False:
             print("Running GS2")
             num = 100
@@ -781,30 +861,30 @@ if True:
             #data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=False, output=False, mode_verification=True, bias=1.5)
 
         if False:
-                print("Running DMD single")
-                data.load(filename="input_beta0.02")
-                data.DMD("exact", svd_rank=0, start_crop=0.0, end_crop=0.0, timestep=1, save=False, output=False)
-        if False:
-            biases = [0, "?", 2, 1.1, 1.5]
             print("Loading data")
             data.DMD_scan_load(parameters=["beta"], number=0)
             data.sort(parameter="beta")
+            data.mode_detect(bias=1000, number=0)
             print("Graphing data")
             fig, axes = plt.subplots(2, figsize=(10, 10))
             ax1 = axes[0]
             ax2 = axes[1]
-            fig, ax1 = data.graph(fig=fig, ax=ax1, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=3)
-            fig, ax2 = data.graph(fig=fig, ax=ax2, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=3)
+            fig, ax1 = data.graph(fig=fig, ax=ax1, x_param="beta", y_param="lambda", color="viridis")
+            fig, ax2 = data.graph(fig=fig, ax=ax2, x_param="beta", y_param="omega", color="viridis")
             plt.tight_layout()
             plt.show()
+
         if True:
-            biases = [0, "?", 2, 1.1, 1.5]
             print("Loading data")
+            bias1, bias2 = 1.2, 1.4
+            ymax = 6
+
             data.DMD_scan_load(parameters=["beta"], number=0)
             data.sort(parameter="beta")
+            data.mode_detect(bias=bias1, number=0)
             print("Graphing data")
             fig, axes = plt.subplots(2, 2, figsize=(10, 10))
-            titles = ["Triangularity 0","Triangularity 0.5"]
+            titles = [f"Bias: {np.format_float_scientific(bias1)}",f"Bias: {np.format_float_scientific(bias2)}"]
             ax1 = axes[0, 0]
             ax2 = axes[0, 1]
             ax3 = axes[1, 0]
@@ -813,14 +893,34 @@ if True:
             ax2.set_title(titles[0])
             ax3.set_title(titles[1])
             ax4.set_title(titles[1])
-            fig, ax1 = data.graph(fig=fig, ax=ax1, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=3)
-            fig, ax2 = data.graph(fig=fig, ax=ax2, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=3)
+            fig, ax1 = data.graph(fig=fig, ax=ax1, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=ymax)
+            fig, ax2 = data.graph(fig=fig, ax=ax2, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=ymax)
 
-            data2 = scan(input_file=input_file, input_path="FullScan2/")
+
+            counter = 1
             data2.DMD_scan_load(parameters=["beta"], number=0)
             data2.sort(parameter="beta")
-            fig, ax3 = data2.graph(fig=fig, ax=ax3, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=3)
-            fig, ax4 = data2.graph(fig=fig, ax=ax4, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=3)
+            data2.mode_detect(bias=bias2, number=0)
+            fig, ax3 = data2.graph(fig=fig, ax=ax3, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=ymax)
+            fig, ax4 = data2.graph(fig=fig, ax=ax4, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=ymax)
             #plt.legend()
             plt.tight_layout()
+            if False:
+                print("Debugging")
+                for i in range(len(debug[0])):
+                    print(debug[0][i])
+                    for j in range(len(debug[1][1])):
+                        print(debug[1][i])
+                    print("")
+            if False:
+                print("Debugging")
+                print(f"Shape {len(debug[0]), len(debug[0])}")
+                for i in range(len(debug[0])):
+                    if (debug[0][i] != debug[1][i]).any():
+                        flag = "<----"
+                    else:
+                        flag = ""
+                    print(debug[0][i])
+                    print(debug[1][i], flag)
+                    print("")
             plt.show()
