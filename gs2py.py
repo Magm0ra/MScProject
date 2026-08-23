@@ -243,22 +243,21 @@ class GS2_single:
         self.input_data = newfile
 
     def find_data(self,
-                  param):
+                  param,
+                  number=0):
         """
         Returns the data for a given parameter
         param : str
             Parameter to find the data for.
+        number : int
+            Used when extracting DMD data.
         """
-        #print(self.DMD_data[0])
-        #print(self.DMD_data)
-        #a = [obj.freqs for obj in self.DMD_data]
-        #print(a)
         if param == "time":
             return [self.t]
         elif param == "omega":
-            return [DMD_data.freqs for DMD_data in self.DMD_data][0]
+            return [DMD_data.freqs for DMD_data in self.DMD_data][number]
         elif param == "lambda":
-            return [DMD_data.growth_rates for DMD_data in self.DMD_data][0]
+            return [DMD_data.growth_rates for DMD_data in self.DMD_data][number]
         elif param == "timestep":
             return [self.dmd_params[5]]
         else:
@@ -453,81 +452,52 @@ class DMD_single:
             prev_modes,
             bias
             ):
+        """
+        Sorts DMD data, ensuring mode consistency
+        prev_modes : DMD_single obj
+            The previous run's DMD obejct containing mode data.
+        bias : float
+            Biases mode comparison against swapping modes around. A value between 1 and 2 is advised.
+        """
+        # Sets initial values
         growths = self.growth_rates
         freqs = self.freqs
         modes = self.modes
-        a_freqs = freqs
-        a_growths = growths
-        sort_list = np.argsort(growths)[::-1]
-        #freqs = [freqs[arg] for arg in sort_list]
-        #growths = [growths[arg] for arg in sort_list]
+
+        # Applies previous sorting order to current modes
         freqs = [freqs[arg] for arg in prev_modes.order]
         growths = [growths[arg] for arg in prev_modes.order]
-        o_freqs = freqs
-        o_growths = growths
 
-
-        n_modes = modes.shape[1]
-        rankings = []
+        n_modes = modes.shape[1]    # Number of modes
+        rankings = []               # List that contains the differences between mode frequencies and growth rates
         for i in range(n_modes):
             comparisons = [[], []]      # [Growth rate differences, Frequency differences]
             for j in range(n_modes):
-                comparisons[0].append((np.abs(freqs[j] - prev_modes.freqs[i])))
-                comparisons[1].append((np.abs(growths[j] - prev_modes.growth_rates[i])))
+                comparisons[0].append((np.abs(freqs[j] - prev_modes.freqs[i])))             # Frequency differences
+                comparisons[1].append((np.abs(growths[j] - prev_modes.growth_rates[i])))    # Growth rate differences
             freq_max = max(comparisons[0])
             growth_max = max(comparisons[1])
+
+            # Normalising difference scores
             comparisons[0] = [x / freq_max for x in comparisons[0]]
             comparisons[1] = [x / growth_max for x in comparisons[1]]
-            if self.parent.find_data("beta")[0] <= 0.0015 and self.parent.find_data("beta")[0] >= 0.001 and False:
-                print(self.parent.find_data("beta"))
-                print(comparisons[0])
-                print(comparisons[1])
-                print([np.average(x) for x in zip(comparisons[0], comparisons[1])])
-                print("")
+
             rankings.append([np.average(x) for x in zip(comparisons[0], comparisons[1])])
-            #rankings.append([x[0] * x[1] for x in zip(comparisons[0], comparisons[1])])
-            #rankings.append(comparisons[0])
+
+        # Apply bias
         bias_list = [[bias ** (np.abs(i-j)) for i in range(n_modes)] for j in range(n_modes)]
         rankings = [[i * j for i, j in zip(rank_row, bias_row)] for rank_row, bias_row in zip(rankings, bias_list)]
-        link = [[]] * len(rankings)
-        fit = [[]] * len(rankings)
-        if True:
-            row_ind, col_ind = linear_sum_assignment(rankings)
-            link = col_ind
-        else:
-            for i in range(len(rankings)):
-                min_ranks = [min(row) for row in rankings]
-                min_args = [np.argmin(row) for row in rankings]
-                min_rank = np.min(min_ranks)
-                min_arg = np.argmin(min_ranks)
-                link[min_arg], fit[min_arg] = int(min_args[min_arg]), min_rank
-                rankings[min_arg] = [1e50] * len(rankings[min_arg])
-                for j in range(len(rankings)):
-                    rankings[j][min_args[min_arg]] = 1e50
-        #sorted_freqs = np.zeros_like(freqs)
-        #sorted_growths = np.zeros_like(freqs)
-        #sorted_freqs[link] = freqs
-        #sorted_growths[link] = growths
 
+        # Calculate new mode order
+        row_ind, col_ind = linear_sum_assignment(rankings)
+        link = col_ind  # Links previous and current modes
 
+        # Save the data
         self.freqs = [freqs[arg] for arg in link]
         self.growth_rates = [growths[arg] for arg in link]
         self.modes = modes
         self.order = [prev_modes.order[arg] for arg in link]
         self.sorted = True
-        #if (link != np.array([0, 1, 2, 3, 4, 5])).any():
-        #print(self.parent.find_data("beta"), prev_modes.parent.find_data("beta"))
-        if self.parent.find_data("beta")[0] <= 0.005 and counter == 0 and False:
-            print(self.parent.find_data("beta"), prev_modes.parent.find_data("beta"), bias)
-            print(link)
-            print(self.order, prev_modes.order)
-            for i in range(len(freqs)):
-                print(prev_modes.growth_rates[i], a_growths[i], o_growths[i], self.growth_rates[i])
-            for i in range(len(rankings)):
-                print(rankings[i])            
-            print("")
-            #debug[0].append([counter, self.parent.find_data("beta"), bias, np.array(link)])
-            #debug[1].append([prev_modes.freqs, o_freqs, freqs])
         
 
     
@@ -739,7 +709,6 @@ class scan:
             number=0
     ): 
         for i, run in enumerate(self.data[1:]):
-            #print(self.data[i].find_data("beta"), run.find_data("beta"))
             run.mode_detect(prev_modes=self.data[i], bias=bias, number=number)
     
     def sort(
@@ -780,10 +749,10 @@ class scan:
         fig : figure object
         ax : axes object
             Used for graph drawing.
-        x_param : str
-            Parameter to be displayed on the x axis.
-        y_param : str
-            Parameter to be displayed on the y axis.
+        x_param : list [str, int]
+            Parameter to be displayed on the x axis, and the index of the DMD object (only needed for DMD parameters).
+        y_param : str [str, int]
+            Parameter to be displayed on the x axis, and the index of the DMD object (only needed for DMD parameters).
         x_min : int
             Minimum x index to be displayed on the graph.
         x_max : int
@@ -796,9 +765,13 @@ class scan:
             Colour of the line on the graph. Can be a colormap name.
         """
         x = []; y = []
+        x_number = x_param[1] if len(x_param) > 1 else 0
+        x_param = x_param[0]
+        y_number = y_param[1] if len(y_param) > 1 else 0
+        y_param = y_param[0]
         for run in self.data:
-            x.append(run.find_data(x_param))
-            y.append(run.find_data(y_param))
+            x.append(run.find_data(x_param, x_number))
+            y.append(run.find_data(y_param, y_number))
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
 
@@ -806,7 +779,7 @@ class scan:
         y = y[y_min:y_max] if y_min != None and y_max != None else y
 
         if color in matplotlib.colormaps:
-            index = np.linspace(0, 1, num=(len(x) * len(y)))
+            index = np.linspace(0, 1, num=(len(x) * len(y))+1)
             cmap = plt.get_cmap(color)
             norm = clr.Normalize(min(index), max(index))
             line_colors = cmap(norm(index))
@@ -820,11 +793,8 @@ class scan:
         i = 0
         for x_vals in x:
             for y_vals in y:
-                ax.plot(x_vals, y_vals, label=None, marker="", linestyle="-", color=line_colors[i])
+                ax.plot(x_vals, y_vals, label=None, color=line_colors[i])
                 i += 1
-        ax.set_xlabel(x_param)
-        ax.set_ylabel(y_param)
-        
         return fig, ax
 
 
@@ -859,7 +829,6 @@ if True:
             data.sort(parameter="beta")
             data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=True, output=False, mode_verification=False, bias=None)
             #data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=False, output=False, mode_verification=True, bias=1.5)
-
         if False:
             print("Loading data")
             data.DMD_scan_load(parameters=["beta"], number=0)
@@ -879,30 +848,46 @@ if True:
             bias1, bias2 = 1.2, 1.4
             ymax = 6
 
+            if True:
+                fontsize=18
+                plt.rc("lines",  marker="", linestyle="-")
+                plt.rc("axes", labelsize=fontsize, grid=True)
+                plt.rc("grid", alpha=0.5)
+                plt.rc("xtick", labelsize=fontsize//(3/2), direction='in', top=True)
+                plt.rc("xtick.major", size=fontsize//(3/1))
+                plt.rc("xtick.minor", visible=True, size=fontsize//(5/1))
+                plt.rc("ytick", labelsize=fontsize//(3/2), direction='in', right=True)
+                plt.rc("ytick.major", size=fontsize//(3/1))
+
             data.DMD_scan_load(parameters=["beta"], number=0)
             data.sort(parameter="beta")
             data.mode_detect(bias=bias1, number=0)
-            print("Graphing data")
-            fig, axes = plt.subplots(2, 2, figsize=(10, 10))
-            titles = [f"Bias: {np.format_float_scientific(bias1)}",f"Bias: {np.format_float_scientific(bias2)}"]
-            ax1 = axes[0, 0]
-            ax2 = axes[0, 1]
-            ax3 = axes[1, 0]
-            ax4 = axes[1, 1]
-            ax1.set_title(titles[0])
-            ax2.set_title(titles[0])
-            ax3.set_title(titles[1])
-            ax4.set_title(titles[1])
-            fig, ax1 = data.graph(fig=fig, ax=ax1, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=ymax)
-            fig, ax2 = data.graph(fig=fig, ax=ax2, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=ymax)
-
 
             counter = 1
             data2.DMD_scan_load(parameters=["beta"], number=0)
             data2.sort(parameter="beta")
             data2.mode_detect(bias=bias2, number=0)
-            fig, ax3 = data2.graph(fig=fig, ax=ax3, x_param="beta", y_param="lambda", color="viridis", y_min=0, y_max=ymax)
-            fig, ax4 = data2.graph(fig=fig, ax=ax4, x_param="beta", y_param="omega", color="viridis", y_min=0, y_max=ymax)
+
+            print("Graphing data")
+            fig, axes = plt.subplots(2, 2, figsize=(12, 8))
+            titles = [f"Bias: {np.format_float_scientific(bias1)}",f"Bias: {np.format_float_scientific(bias2)}"]
+            ax1 = axes[0, 0]
+            ax2 = axes[0, 1]
+            ax3 = axes[1, 0]
+            ax4 = axes[1, 1]
+            x_label = "$\\beta$"
+            y_label = ["Growth Rate $\gamma$", "Frequency $\omega$"]
+            ax3.set_xlabel(x_label)
+            ax4.set_xlabel(x_label)
+            ax1.set_ylabel(y_label[0])
+            ax3.set_ylabel(y_label[1])
+            
+            
+            color = "plasma"
+            fig, ax1 = data.graph(fig=fig, ax=ax1, x_param=["beta"], y_param=["lambda"], color=color, y_min=0, y_max=ymax)
+            fig, ax2 = data2.graph(fig=fig, ax=ax2, x_param=["beta"], y_param=["lambda"], color=color, y_min=0, y_max=ymax)
+            fig, ax3 = data.graph(fig=fig, ax=ax3, x_param=["beta"], y_param=["omega"], color=color, y_min=0, y_max=ymax)
+            fig, ax4 = data2.graph(fig=fig, ax=ax4, x_param=["beta"], y_param=["omega"], color=color, y_min=0, y_max=ymax)
             #plt.legend()
             plt.tight_layout()
             if False:
