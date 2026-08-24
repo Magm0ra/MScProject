@@ -75,8 +75,6 @@ class GS2_single:
 
         self.DMD_data = []
 
-        self.dmd_params = ["", "", ""]
-
         self.freqs = None           # Mode frequencies
         self.growth_rates = None    # Mode growth rates
 
@@ -242,6 +240,11 @@ class GS2_single:
         self.input_file = new_name
         self.input_data = newfile
 
+    def read(self):
+        for data in self.DMD_data:
+            print(f"Params: {data.dmd_params}")
+            print(f"{len(data.freqs)} modes")
+
     def find_data(self,
                   param,
                   number=0):
@@ -259,7 +262,13 @@ class GS2_single:
         elif param == "lambda":
             return [DMD_data.growth_rates for DMD_data in self.DMD_data][number]
         elif param == "timestep":
-            return [self.dmd_params[5]]
+            return [self.DMD_data[number].dmd_params[5]]
+        elif param == "SVD_rank":
+            return [self.DMD_data[number].dmd_params[1]]
+        elif param == "start_crop":
+            return [self.DMD_data[number].dmd_params[3]]
+        elif param == "end_crop":
+            return [self.DMD_data[number].dmd_params[4]]
         else:
             if self.params != None:
                 for name, value in self.params:
@@ -274,7 +283,7 @@ class GS2_single:
                         line = line.split("!")[0]
                     line = line.split("=")[1]
                     return [float(line.strip())]
-            print("Parameter not found")
+            print(f"Parameter {param} not found for file {self.input_file}")
         
 class DMD_single:
 
@@ -352,7 +361,7 @@ class DMD_single:
             """
     
             print(f"Running DMD for {self.parent.input_file}")
-    
+            print(f"DMD: {self.dmd_params}")
             self.dmd_params = [method, svd_rank, oversampling, start_crop, end_crop, timestep]
     
             start_crop = int(start_crop * len(self.parent.data.t) // 1)                    # Calculates index to crop start of data
@@ -418,6 +427,7 @@ class DMD_single:
         '''
         Saves DMD results
         '''
+        print(f"Saving: {self.dmd_params}")
         i = 0
         while i > -1:
             if not os.path.exists(f"{self.parent.input_path}{self.parent.input_file}_{i}.npz"):
@@ -521,8 +531,13 @@ class DMD_single:
                 self.order = loaded_data["order"]
                 method = str(loaded_data["method"])
                 svd_rank = int(loaded_data["svd_rank"])
+                oversampling = int(loaded_data["oversampling"])
                 start_crop = int(loaded_data["start_crop"])
-            
+                end_crop = int(loaded_data["end_crop"])
+                timestep = int(loaded_data["timestep"])
+                self.dmd_params = [method, svd_rank, oversampling, start_crop, end_crop, timestep]
+                #print(f"For {i}: {self.dmd_params}")
+
                 # Close the file object when done
                 loaded_data.close()
 
@@ -651,20 +666,26 @@ class scan:
             Index number of the output file to load. Default is 0.
         """
         files = []
-        
-        for filename in os.listdir(self.input_path):
-            found = True
-            for parameter in parameters:
-                if parameter not in filename:
-                    found = False
-            if found == True and f"_{number}.npz" in filename:
-                files.append(filename[:-4]) 
 
-        for i, file in enumerate(files):
-            self.data.append(GS2_single(input_file=file[:-2], input_path=self.input_path))
-            if self.data[i].input_data == None:
-                self.data[i].input_load(output=False)
-            self.data[i].DMD_load(number=number, filename=file)
+        if len(self.data) != 0:
+            for i, data in enumerate(self.data):
+                if self.data[i].input_data == None:
+                    self.data[i].input_load(output=False)
+                self.data[i].DMD_load(number=number, filename=f"{data.input_file}_{number}.npz")
+        else:
+            for filename in os.listdir(self.input_path):
+                found = True
+                for parameter in parameters:
+                    if parameter not in filename:
+                        found = False
+                if found == True and f"_{number}.npz" in filename:
+                    files.append(filename[:-4])
+
+            for i, file in enumerate(files):
+                self.data.append(GS2_single(input_file=file[:-2], input_path=self.input_path))
+                if self.data[i].input_data == None:
+                    self.data[i].input_load(output=False)
+                self.data[i].DMD_load(number=number, filename=file)
     
     def DMD(
             self,
@@ -713,7 +734,8 @@ class scan:
     
     def sort(
             self,
-            parameter
+            parameter,
+            number=0
             ):
         """
         Sorts the data based on a parameter value.
@@ -721,7 +743,7 @@ class scan:
             Parameter to sort the data by.
         """
 
-        self.data.sort(key=lambda x: x.find_data(parameter))
+        self.data.sort(key=lambda x: x.find_data(parameter, number))
 
     def find_data(
             self,
@@ -774,15 +796,16 @@ class scan:
             y.append(run.find_data(y_param, y_number))
         x = [list(item) for item in zip(*x)]
         y = [list(item) for item in zip(*y)]
+        print(f"{len(y)} modes")
 
         x = x[x_min:x_max] if x_min != None and x_max != None else x
         y = y[y_min:y_max] if y_min != None and y_max != None else y
 
         if color in matplotlib.colormaps:
-            index = np.linspace(0, 1, num=(len(x) * len(y))+1)
-            cmap = plt.get_cmap(color)
-            norm = clr.Normalize(min(index), max(index))
-            line_colors = cmap(norm(index))
+            index = np.linspace(0, 1, num=(len(x) * len(y))+1)  # Gives each line an index on the spectrum space
+            cmap = plt.get_cmap(color)  # Gets the colour map
+            norm = clr.Normalize(min(index), max(index))    # Normalises the spectrum indices
+            line_colors = cmap(norm(index))     # Assigns each index a colour
         else:
             line_colors = [color] * (len(x) * len(y))
 
@@ -799,36 +822,80 @@ class scan:
 
 
 if True:
+
+    #===================================
+    mode = "ITER"    # T, SVD, scan, ITER     <------------------------------------------------------------------
+    #===================================
+
+
     gs2_path = "~/gs2/bin/gs2"
-    input_path = "FullScan/"
+    #input_path = "FullScan_Tri05/"
     input_file = "cyclone_base_case"
+
+    if mode == "T":
+        input_path = "FullScan_Time/"
+    if mode == "SVD":
+        input_path = "FullScan_SVD/"
+    
+    #input_path = "Test_1/"
+
+    if mode == "ITER":
+        input_path = "FullScan_ITER/"
+        input_file = "ITER_case"
+
     global debug
     debug = [[], []]
     global counter
     counter = 0
+    if True:
+        fontsize=18
+        plt.rc("lines",  marker="", linestyle="-")
+        plt.rc("axes", labelsize=fontsize, grid=True)
+        plt.rc("grid", alpha=0.5)
+        plt.rc("xtick", labelsize=fontsize//(3/2), direction='in', top=True)
+        plt.rc("xtick.major", size=fontsize//(3/1))
+        plt.rc("xtick.minor", visible=True, size=fontsize//(5/1))
+        plt.rc("ytick", labelsize=fontsize//(3/2), direction='in', right=True)
+        plt.rc("ytick.major", size=fontsize//(3/1))
+        figsize = (12, 8)
 
     if False:
-        input_file = "input_beta0.02"
+        print("Single")
+        input_file = "input_beta0.05"
         data = GS2_single(input_file=input_file, input_path=input_path)
         data.output_load(output=False)
         data.input_load(output=False)
         print(data.data.phi_t)
         print((data.data.phi_t.isel(ri=0) + 1j*data.data.phi_t.isel(ri=1)).values.shape)
-        data.DMD(method="exact", svd_rank=4, start_crop=0.1, end_crop=0.1, timestep=1, save=False, output=True)
+        data.DMD(method="exact", svd_rank=-1, start_crop=0.1, end_crop=0.1, timestep=1, save=False, output=True)
+        data.read()
+
+
+    data = scan(input_file=input_file, input_path=input_path)
+    data2 = scan(input_file=input_file, input_path=input_path)
+    if False:
+        print("Running GS2")
+        num = 100
+        data.run(gs2_path=gs2_path, parameter_name="beta", processors=4, parameter_values=np.linspace(0, 0.05, num=(num+1))[1:])
+    if False:
+        print("Loading Data")
+        data.scan_load(parameters=["beta"])
+        print("Sorting Data")
+        #data.sort(parameter="beta")
+        print("Running DMD")
+        data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=True, output=False, mode_verification=False, bias=None)
+        #data.DMD("exact", svd_rank=8, start_crop=0.1, end_crop=0.0, timestep=10, save=True, output=False, mode_verification=False, bias=None)
+        #data.DMD("exact", svd_rank=8, start_crop=0.0, end_crop=0.1, timestep=10, save=True, output=False, mode_verification=False, bias=None)
+        #data.DMD("exact", svd_rank=8, start_crop=0.1, end_crop=0.1, timestep=10, save=True, output=False, mode_verification=False, bias=None)
+        #data.DMD("exact", svd_rank=8, start_crop=0.2, end_crop=0.2, timestep=10, save=True, output=False, mode_verification=False, bias=None)
 
     if True:
-        data = scan(input_file=input_file, input_path=input_path)
-        data2 = scan(input_file=input_file, input_path=input_path)
-        if False:
-            print("Running GS2")
-            num = 100
-            data.run(gs2_path=gs2_path, parameter_name="beta", processors=6, parameter_values=np.linspace(0, 0.05, num=(num+1))[1:])
-        if False:
-            print("Running DMD")
-            data.scan_load(parameters=["beta"])
-            data.sort(parameter="beta")
-            data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=True, output=False, mode_verification=False, bias=None)
-            #data.DMD("exact", svd_rank=6, start_crop=0.1, end_crop=0.1, timestep=10, save=False, output=False, mode_verification=True, bias=1.5)
+        #i = 1
+        #data.DMD_scan_load(parameters=["beta"], number=i)
+        #beta = data.data[0].find_data("beta", i)
+        #data.sort(parameter="beta", number=i)
+        #data.data[0].read()
+        #data.data[-1].read()
         if False:
             print("Loading data")
             data.DMD_scan_load(parameters=["beta"], number=0)
@@ -843,40 +910,84 @@ if True:
             plt.tight_layout()
             plt.show()
 
-        if True:
+        if mode == "T":
+            print("Time Plot")
+            x_label = "$\\beta$"
+            y_label = ["Growth Rate $\lambda$", "Frequency $\omega$"]
+            color = "plasma"
+            number = 5
+            for i in range(number):
+                data.DMD_scan_load(parameters=["beta"], number=i)
+                beta = data.data[0].find_data("beta", i)
+            data.sort(parameter="beta", number=i)
+            data.data[0].read()
+            data.data[-1].read()
+
+            fig, axes = plt.subplots(number, figsize=figsize)
+            axes[0].set_xlabel(x_label)
+            index = np.linspace(0, 1, num=4+1)  # Gives each line an index on the spectrum space
+            cmap = plt.get_cmap(color)  # Gets the colour map
+            norm = clr.Normalize(min(index), max(index))    # Normalises the spectrum indices
+            line_colors = cmap(norm(index))     # Assigns each index a colour
+            line_colors = [clr.to_hex(color) for color in line_colors]
+            axes[2].set_ylabel(y_label[0])
+            starts = [0, 0.1, 0, 0.1, 0.2]
+            ends = [0, 0, 0.1, 0.1, 0.2]
+            for i in range(number):
+                start = starts[i]
+                end = ends[i]
+                axes[i].text(0.01, 0.8, f"Cropoping = {start, end}", transform=axes[i].transAxes)
+                fig, axes[i] = data.graph(fig=fig, ax=axes[i], x_param=["beta"], y_param=["lambda", i], color=color, y_min=None, y_max=None)
+            plt.show()
+
+        if mode == "SVD":
+            print("SVD Plot")
+            x_label = "$\\beta$"
+            y_label = ["Growth Rate $\lambda$", "Frequency $\omega$"]
+            color = "plasma"
+            number = 5
+            for i in range(number):
+                data.DMD_scan_load(parameters=["beta"], number=i)
+            data.sort(parameter="beta", number=i)
+            data.data[0].read()
+            data.data[-1].read()
+
+            fig, axes = plt.subplots(number, figsize=figsize)
+            axes[number-1].set_xlabel(x_label)
+            index = np.linspace(0, 1, num=4+1)  # Gives each line an index on the spectrum space
+            cmap = plt.get_cmap(color)  # Gets the colour map
+            norm = clr.Normalize(min(index), max(index))    # Normalises the spectrum indices
+            line_colors = cmap(norm(index))     # Assigns each index a colour
+            line_colors = [clr.to_hex(color) for color in line_colors]
+            axes[2].set_ylabel(y_label[0])
+            for i in range(number):
+                svd_rank = data.data[0].find_data("SVD_rank", i)
+                axes[i].text(0.01, 0.8, f"SVD_rank = {svd_rank[0]}", transform=axes[i].transAxes)
+                fig, axes[i] = data.graph(fig=fig, ax=axes[i], x_param=["beta"], y_param=["lambda", i], color=color, y_min=None, y_max=None)
+            plt.show()
+
+        if mode == "ITER":
             print("Loading data")
             bias1, bias2 = 1.2, 1.4
             ymax = 6
 
-            if True:
-                fontsize=18
-                plt.rc("lines",  marker="", linestyle="-")
-                plt.rc("axes", labelsize=fontsize, grid=True)
-                plt.rc("grid", alpha=0.5)
-                plt.rc("xtick", labelsize=fontsize//(3/2), direction='in', top=True)
-                plt.rc("xtick.major", size=fontsize//(3/1))
-                plt.rc("xtick.minor", visible=True, size=fontsize//(5/1))
-                plt.rc("ytick", labelsize=fontsize//(3/2), direction='in', right=True)
-                plt.rc("ytick.major", size=fontsize//(3/1))
 
             data.DMD_scan_load(parameters=["beta"], number=0)
             data.sort(parameter="beta")
-            data.mode_detect(bias=bias1, number=0)
+            #data.mode_detect(bias=bias1, number=0)
 
-            counter = 1
             data2.DMD_scan_load(parameters=["beta"], number=0)
             data2.sort(parameter="beta")
             data2.mode_detect(bias=bias2, number=0)
 
             print("Graphing data")
             fig, axes = plt.subplots(2, 2, figsize=(12, 8))
-            titles = [f"Bias: {np.format_float_scientific(bias1)}",f"Bias: {np.format_float_scientific(bias2)}"]
             ax1 = axes[0, 0]
             ax2 = axes[0, 1]
             ax3 = axes[1, 0]
             ax4 = axes[1, 1]
             x_label = "$\\beta$"
-            y_label = ["Growth Rate $\gamma$", "Frequency $\omega$"]
+            y_label = ["Growth Rate $\lambda$", "Frequency $\omega$"]
             ax3.set_xlabel(x_label)
             ax4.set_xlabel(x_label)
             ax1.set_ylabel(y_label[0])
@@ -890,6 +1001,7 @@ if True:
             fig, ax4 = data2.graph(fig=fig, ax=ax4, x_param=["beta"], y_param=["omega"], color=color, y_min=0, y_max=ymax)
             #plt.legend()
             plt.tight_layout()
+            plt.show()
             if False:
                 print("Debugging")
                 for i in range(len(debug[0])):
@@ -908,4 +1020,4 @@ if True:
                     print(debug[0][i])
                     print(debug[1][i], flag)
                     print("")
-            plt.show()
+            
